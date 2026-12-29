@@ -1,0 +1,6 @@
+{
+  "name": "OmegaPlus Football AI",
+  "description": "Autonomous Hybrid Multi-Market Football Intelligence Platform with AI Predictions, Analytics, Models, and Admin Console",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
