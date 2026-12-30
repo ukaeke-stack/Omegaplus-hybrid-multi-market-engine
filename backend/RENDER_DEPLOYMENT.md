@@ -13,7 +13,7 @@ Render generates `OMEGA_BACKEND_TOKEN` and `CREDENTIAL_ENC_KEY`. Keep both in Re
 
 The API-Football key is entered through the app's backend credential flow and stored encrypted by the backend. Never put it in Android source, Gradle files, GitHub, or this Blueprint.
 
-SportyBet uses the existing non-staking public share-slip API flow from the prior OMEGAPLUS app. `SPORTYBET_PUBLIC_API_ENABLED=true` enables the flow; `SPORTYBET_API_BASE_URL` and `SPORTYBET_REGION` configure its base and region. The backend revalidates live fixture, market and outcome IDs before sending a share request. It does not log into a customer account, place wagers, or bypass WAF challenges. If SportyBet returns a challenge or restriction from Render's network, the app reports the upstream restriction and no code is fabricated.
+SportyBet uses the existing non-staking public share-slip API flow from the prior OMEGAPLUS app. `SPORTYBET_DIRECT_API_ENABLED=true` enables the restored direct Nigeria API flow; `SPORTYBET_API_BASE_URL` configures the upstream base URL. This is a public share-slip integration, not partner authorization or customer-account access. The backend revalidates live fixture, market and outcome IDs before sending a share request. It does not log into a customer account, place wagers, or bypass WAF challenges. If SportyBet returns a challenge or restriction from Render's network, the app reports the upstream restriction and no code is fabricated.
 
 ## Free preview limits
 
@@ -37,3 +37,22 @@ Before production use, upgrade the database and web service to suitable paid pla
 ## Model and dataset truth
 
 The transferred engine source is present in the backend image, but copying code is not the same as completing its runtime integration or training a model. WFD data readiness must pass the source checksum, row-level licensing, date-precision and chronological evidence gates before rows are promoted to training. No midnight kickoff times or missing result-availability timestamps may be invented.
+
+
+## Dixon-Coles API contract
+
+The authenticated HTTPS endpoint `POST /api/v1/engine/dixon-coles/multi-market`
+accepts caller-supplied `home_expected_goals`, `away_expected_goals`, and
+optional `rho`. It returns the low-score-adjusted probability distribution,
+multi-market probabilities and top correct-score candidates.
+
+This endpoint is a statistical calculation component only. It does not fetch
+fixture data, estimate expected goals from team/fixture evidence, train a model,
+or establish out-of-sample performance. The caller must supply defensible
+expected-goal inputs and retain their provenance. The response explicitly
+reports `training_status=statistical_component_not_trained` and
+`validation_status=not_established_by_this_endpoint`.
+
+Do not describe this endpoint as an autonomous fixture prediction workflow or
+use its output as evidence of model accuracy until a verified input pipeline,
+Android integration, and chronological evaluation are implemented and tested.
