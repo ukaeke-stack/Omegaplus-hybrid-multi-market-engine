@@ -225,7 +225,6 @@ def fit_home_away_team_strengths(
         )
         if baseline is None:
             continue
-        weighted = []
         home_matches_by_team: Dict[str, List[Tuple[MatchSample, float, str]]] = {}
         away_matches_by_team: Dict[str, List[Tuple[MatchSample, float, str]]] = {}
         for match in matches:
@@ -233,7 +232,6 @@ def fit_home_away_team_strengths(
             weight = math.exp(-math.log(2.0) * age_days / TEAM_FORM_HALF_LIFE_DAYS)
             home_key = _team_key(match.league, match.home_team)
             away_key = _team_key(match.league, match.away_team)
-            weighted.append((match, weight, home_key, away_key))
             home_matches_by_team.setdefault(home_key, []).append((match, weight, away_key))
             away_matches_by_team.setdefault(away_key, []).append((match, weight, home_key))
 
