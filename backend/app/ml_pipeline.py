@@ -161,6 +161,10 @@ def _rates_for_match(
     league_goal_rates: Dict[str, Dict[str, float]],
     fallback_home: float,
     fallback_away: float,
+    team_home_attack: Optional[Dict[str, float]] = None,
+    team_away_attack: Optional[Dict[str, float]] = None,
+    team_home_defense: Optional[Dict[str, float]] = None,
+    team_away_defense: Optional[Dict[str, float]] = None,
 ) -> Tuple[float, float]:
     league_key = match.league.strip().casefold()
     baseline = next(
@@ -174,14 +178,14 @@ def _rates_for_match(
     home_xg = max(
         0.25,
         baseline["home"]
-        * artifact.team_home_attack.get(home_key, attack.get(home_key, 1.0))
-        * artifact.team_away_defense.get(away_key, defense.get(away_key, 1.0)),
+        * (team_home_attack or {}).get(home_key, attack.get(home_key, 1.0))
+        * (team_away_defense or {}).get(away_key, defense.get(away_key, 1.0)),
     )
     away_xg = max(
         0.25,
         baseline["away"]
-        * artifact.team_away_attack.get(away_key, attack.get(away_key, 1.0))
-        * artifact.team_home_defense.get(home_key, defense.get(home_key, 1.0)),
+        * (team_away_attack or {}).get(away_key, attack.get(away_key, 1.0))
+        * (team_home_defense or {}).get(home_key, defense.get(home_key, 1.0)),
     )
     return home_xg, away_xg
 
@@ -289,6 +293,10 @@ def fit_dixon_coles_rho(
     avg_h: float,
     avg_a: float,
     league_goal_rates: Optional[Dict[str, Dict[str, float]]] = None,
+    team_home_attack: Optional[Dict[str, float]] = None,
+    team_away_attack: Optional[Dict[str, float]] = None,
+    team_home_defense: Optional[Dict[str, float]] = None,
+    team_away_defense: Optional[Dict[str, float]] = None,
 ) -> float:
     """Grid-search rho using three-class 1X2 log loss on the training split."""
     if len(train) < 10:
@@ -301,7 +309,10 @@ def fit_dixon_coles_rho(
         probability_rows: List[Tuple[float, float, float]] = []
         outcomes: List[int] = []
         for m in train:
-            hx, ax = _rates_for_match(m, attack, defense, league_goal_rates, avg_h, avg_a)
+            hx, ax = _rates_for_match(
+                m, attack, defense, league_goal_rates, avg_h, avg_a,
+                team_home_attack, team_away_attack, team_home_defense, team_away_defense,
+            )
             probability_rows.append(predict_1x2_probs(hx, ax, rho=rho))
             outcomes.append(0 if m.home_goals > m.away_goals else (1 if m.home_goals == m.away_goals else 2))
         ll = evaluate_multiclass_probabilities(probability_rows, outcomes).log_loss
@@ -329,7 +340,10 @@ def walk_forward_evaluate(samples: List[MatchSample], folds: int = 3) -> dict:
         elo, att, dfn, avg_h, avg_a = fit_elo_and_poisson(tr)
         league_rates = fit_league_goal_baselines(tr)
         home_att, away_att, home_def, away_def = fit_home_away_team_strengths(tr, league_rates)
-        rho = fit_dixon_coles_rho(tr, att, dfn, avg_h, avg_a, league_rates)
+        rho = fit_dixon_coles_rho(
+            tr, att, dfn, avg_h, avg_a, league_rates,
+            home_att, away_att, home_def, away_def,
+        )
         art = ModelArtifact(
             version_id=f"wf-{k}",
             model_name="WalkForward-DC",
@@ -615,6 +629,8 @@ def evaluate_artifact(artifact: ModelArtifact, samples: List[MatchSample]) -> Ev
                 m, artifact.team_attack, artifact.team_defense,
                 artifact.league_goal_rates,
                 artifact.league_avg_home_goals, artifact.league_avg_away_goals,
+                artifact.team_home_attack, artifact.team_away_attack,
+                artifact.team_home_defense, artifact.team_away_defense,
             )
         else:
             # Backward compatibility for registry artifacts created before
@@ -778,7 +794,10 @@ class ModelRegistry:
         # chronological training partition only, never from validation/test
         # outcomes. Recompute it here instead of trusting a caller-provided
         # value that may have been fitted on the full dataset.
-        rho = fit_dixon_coles_rho(train, att, dfn, avg_h, avg_a, league_rates)
+        rho = fit_dixon_coles_rho(
+            train, att, dfn, avg_h, avg_a, league_rates,
+            home_att, away_att, home_def, away_def,
+        )
         version_id = f"m-{int(time.time() * 1000)}"
         draft = ModelArtifact(
             version_id=version_id,
