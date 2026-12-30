@@ -467,6 +467,204 @@ class BackendMlClient(
         }
     }
 
+
+data class BackendPredictionGenerationResult(
+    val isSuccess: Boolean,
+    val fixtureId: String,
+    val modelId: String? = null,
+    val modelVersion: String? = null,
+    val persistedCount: Int = 0,
+    val predictions: List<JSONObject> = emptyList(),
+    val skippedMarkets: List<String> = emptyList(),
+    val monteCarloSummary: JSONObject? = null,
+    val status: String,
+    val message: String
+)
+
+data class BackendPredictionHistoryResult(
+    val isSuccess: Boolean,
+    val count: Int = 0,
+    val predictions: List<JSONObject> = emptyList(),
+    val status: String,
+    val message: String
+)
+
+
+    /**
+     * Requests production predictions for a canonical backend fixture.
+     * Expected goals are intentionally never accepted from Android; the backend
+     * must calculate them using its validated Champion model.
+     */
+    suspend fun generatePredictions(
+        baseUrl: String?,
+        bearerToken: String?,
+        fixtureId: String,
+        competition: String,
+        homeTeam: String,
+        awayTeam: String,
+        kickoffTimestamp: String?,
+        oddsHome: Double? = null,
+        oddsDraw: Double? = null,
+        oddsAway: Double? = null,
+        includeMonteCarlo: Boolean = false
+    ): BackendPredictionGenerationResult = withContext(Dispatchers.IO) {
+        if (fixtureId.isBlank() || competition.isBlank() || homeTeam.isBlank() || awayTeam.isBlank()) {
+            return@withContext BackendPredictionGenerationResult(
+                false, fixtureId, status = "INVALID_FIXTURE",
+                message = "A canonical fixture ID, competition and both team names are required."
+            )
+        }
+        if (baseUrl.isNullOrBlank()) {
+            return@withContext BackendPredictionGenerationResult(
+                false, fixtureId, status = "BACKEND_UNCONFIGURED",
+                message = "Configure the HTTPS OMEGAPLUS backend before requesting production predictions."
+            )
+        }
+        if (!isHttpsUrl(baseUrl)) {
+            return@withContext BackendPredictionGenerationResult(
+                false, fixtureId, status = "HTTPS_REQUIRED",
+                message = "Rejected: Backend URL must use HTTPS."
+            )
+        }
+        try {
+            val payload = JSONObject()
+                .put("fixture_id", fixtureId)
+                .put("competition", competition)
+                .put("home_team", homeTeam)
+                .put("away_team", awayTeam)
+                .put("persist", true)
+                .put("include_monte_carlo", includeMonteCarlo)
+            if (!kickoffTimestamp.isNullOrBlank()) payload.put("kickoff_timestamp", kickoffTimestamp)
+            oddsHome?.let { payload.put("odds_home", it) }
+            oddsDraw?.let { payload.put("odds_draw", it) }
+            oddsAway?.let { payload.put("odds_away", it) }
+
+            val request = Request.Builder()
+                .url("${baseUrl.trimEnd('/')}/api/v1/predictions/generate")
+                .post(payload.toString().toRequestBody(jsonMedia))
+                .apply {
+                    if (!bearerToken.isNullOrBlank()) addHeader("Authorization", "Bearer ${bearerToken.trim()}")
+                }
+                .build()
+            httpClient.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                val json = runCatching { JSONObject(body) }.getOrNull() ?: JSONObject()
+                if (!response.isSuccessful) {
+                    val detail = json.optString("detail").takeIf { it.isNotBlank() }
+                        ?: "Prediction request rejected (HTTP ${response.code})."
+                    val status = when (response.code) {
+                        401, 403 -> "AUTH_REQUIRED"
+                        404 -> "CANONICAL_FIXTURE_NOT_FOUND"
+                        422 -> "CHRONOLOGY_OR_INPUT_REJECTED"
+                        424 -> "CHAMPION_MODEL_UNAVAILABLE"
+                        else -> "HTTP_${response.code}"
+                    }
+                    return@withContext BackendPredictionGenerationResult(
+                        false, fixtureId, status = status, message = detail
+                    )
+                }
+                val rows = json.optJSONArray("predictions") ?: JSONArray()
+                val skippedArray = json.optJSONArray("skipped_markets") ?: JSONArray()
+                val parsedRows = buildList {
+                    for (i in 0 until rows.length()) rows.optJSONObject(i)?.let(::add)
+                }
+                val skipped = buildList {
+                    for (i in 0 until skippedArray.length()) {
+                        skippedArray.opt(i)?.toString()?.takeIf { it.isNotBlank() }?.let(::add)
+                    }
+                }
+                BackendPredictionGenerationResult(
+                    isSuccess = true,
+                    fixtureId = json.optString("fixture_id", fixtureId),
+                    modelId = json.optString("model_id").takeIf { it.isNotBlank() },
+                    modelVersion = json.optString("model_version").takeIf { it.isNotBlank() },
+                    persistedCount = json.optInt("persisted_count", 0),
+                    predictions = parsedRows,
+                    skippedMarkets = skipped,
+                    monteCarloSummary = json.optJSONObject("monte_carlo_summary"),
+                    status = "GENERATED",
+                    message = "Backend generated ${parsedRows.size} market prediction(s); ${json.optInt("persisted_count", 0)} appended to the prediction vault."
+                )
+            }
+        } catch (e: Exception) {
+            BackendPredictionGenerationResult(
+                false, fixtureId, status = "NETWORK_ERROR",
+                message = e.localizedMessage ?: "Prediction request failed."
+            )
+        }
+    }
+
+    /**
+     * Reads the append-only backend prediction vault. Filters are optional and
+     * are sent only when supplied; the backend owns settlement/provenance truth.
+     */
+    suspend fun fetchPredictionHistory(
+        baseUrl: String?,
+        bearerToken: String?,
+        date: String? = null,
+        competition: String? = null,
+        market: String? = null,
+        modelId: String? = null,
+        settlementStatus: String? = null,
+        limit: Int = 100
+    ): BackendPredictionHistoryResult = withContext(Dispatchers.IO) {
+        if (baseUrl.isNullOrBlank()) {
+            return@withContext BackendPredictionHistoryResult(
+                false, status = "BACKEND_UNCONFIGURED",
+                message = "Backend URL not configured."
+            )
+        }
+        if (!isHttpsUrl(baseUrl)) {
+            return@withContext BackendPredictionHistoryResult(
+                false, status = "HTTPS_REQUIRED",
+                message = "Rejected: Backend URL must use HTTPS."
+            )
+        }
+        val safeLimit = limit.coerceIn(1, 500)
+        try {
+            val query = mutableListOf("limit=$safeLimit")
+            date?.takeIf { it.isNotBlank() }?.let { query += "date=${java.net.URLEncoder.encode(it, "UTF-8")}" }
+            competition?.takeIf { it.isNotBlank() }?.let { query += "competition=${java.net.URLEncoder.encode(it, "UTF-8")}" }
+            market?.takeIf { it.isNotBlank() }?.let { query += "market=${java.net.URLEncoder.encode(it, "UTF-8")}" }
+            modelId?.takeIf { it.isNotBlank() }?.let { query += "model_id=${java.net.URLEncoder.encode(it, "UTF-8")}" }
+            settlementStatus?.takeIf { it.isNotBlank() }?.let { query += "settlement_status=${java.net.URLEncoder.encode(it, "UTF-8")}" }
+            val request = Request.Builder()
+                .url("${baseUrl.trimEnd('/')}/api/v1/predictions?${query.joinToString("&")}")
+                .get()
+                .apply {
+                    if (!bearerToken.isNullOrBlank()) addHeader("Authorization", "Bearer ${bearerToken.trim()}")
+                }
+                .build()
+            httpClient.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                val json = runCatching { JSONObject(body) }.getOrNull() ?: JSONObject()
+                if (!response.isSuccessful) {
+                    return@withContext BackendPredictionHistoryResult(
+                        false, status = "HTTP_${response.code}",
+                        message = json.optString("detail").takeIf { it.isNotBlank() }
+                            ?: "Could not retrieve prediction history (HTTP ${response.code})."
+                    )
+                }
+                val rows = json.optJSONArray("predictions") ?: JSONArray()
+                val parsedRows = buildList {
+                    for (i in 0 until rows.length()) rows.optJSONObject(i)?.let(::add)
+                }
+                BackendPredictionHistoryResult(
+                    true,
+                    count = json.optInt("count", parsedRows.size),
+                    predictions = parsedRows,
+                    status = "LOADED",
+                    message = "Loaded ${parsedRows.size} record(s) from the backend prediction vault."
+                )
+            }
+        } catch (e: Exception) {
+            BackendPredictionHistoryResult(
+                false, status = "NETWORK_ERROR",
+                message = e.localizedMessage ?: "Prediction history request failed."
+            )
+        }
+    }
+
     private fun parseAdminCredentialEnvelope(
         body: String,
         secretToRedact: String? = null
