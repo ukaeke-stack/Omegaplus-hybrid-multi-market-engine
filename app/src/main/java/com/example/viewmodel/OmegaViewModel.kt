@@ -1143,16 +1143,17 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun togglePredictionSelection(fixture: Fixture, prediction: MarketPrediction) {
         val itemId = selectionBasketId(fixture, prediction)
-        var wasSelected = false
+        val wasSelected = _uiState.value.selectedPredictionsBasket.any {
+            selectionBasketId(it.first, it.second) == itemId
+        }
         _uiState.update { state ->
             val currentBasket = state.selectedPredictionsBasket.toMutableList()
             val idx = currentBasket.indexOfFirst {
                 selectionBasketId(it.first, it.second) == itemId
             }
-            if (idx >= 0) {
-                wasSelected = true
-                currentBasket.removeAt(idx)
-            } else {
+            if (wasSelected) {
+                if (idx >= 0) currentBasket.removeAt(idx)
+            } else if (idx < 0) {
                 currentBasket.add(Pair(fixture, prediction))
             }
             state.copy(
