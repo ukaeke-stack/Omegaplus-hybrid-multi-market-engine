@@ -60,7 +60,7 @@ def test_accepts_model_fit_cutoff_at_or_before_forecast_generation():
         [outcome],
         [forecast],
         [EvaluationWindow(
-            start_utc=datetime(2026, 1, 10, 0, 0, tzinfo=UTC),
+            start_utc=datetime(2026, 1, 10, 13, 30, tzinfo=UTC),
             end_utc=datetime(2026, 1, 11, 0, 0, tzinfo=UTC),
         )],
     )
