@@ -44,7 +44,8 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 data class OmegaUiState(
-    val fixtures: List<Fixture> = OmegaRepository.initialFixtures,
+    // Only provider-returned fixtures appear in the operational prediction centre.
+    val fixtures: List<Fixture> = emptyList(),
     val selectedFixture: Fixture? = null,
     val searchQuery: String = "",
     val selectedCompetition: String = "All",
@@ -63,7 +64,7 @@ data class OmegaUiState(
     val pendingPredictionsCount: Int = 0,
     val settledPredictionsCount: Int = 0,
     val liveFixturesCount: Int = 0,
-    val seededFixturesCount: Int = OmegaRepository.initialFixtures.size,
+    val seededFixturesCount: Int = 0,
     val overallWinRate: Double? = null,
     val brierScoreAverage: Double? = null,
     val isCommandExecuting: Boolean = false,
@@ -122,8 +123,8 @@ data class OmegaUiState(
     val sportybetAuthorized: Boolean = false,
     val sportybetAdminStatus: String = "Not configured",
     val sportybetStatusCode: String = "NOT_CONFIGURED",
-    val sportybetStatusMessage: String = "SportyBet has no open public developer API. Automated booking-code creation remains disabled pending written partner authorization (partners@sportybet.com).",
-    val sportybetAuthorizationRequirements: String = "Requires written SportyBet partner approval (partners@sportybet.com), HTTPS partner gateway URL (SPORTYBET_PARTNER_BASE_URL), partner API credentials (SPORTYBET_PARTNER_API_KEY), and SPORTYBET_AUTHORIZED_PARTNER_ENABLED=true.",
+    val sportybetStatusMessage: String = "Direct SportyBet Nigeria share-code mode is configured on the backend. Refresh status to check upstream availability; WAF or service restrictions may still prevent use.",
+    val sportybetAuthorizationRequirements: String = "Uses the existing non-staking SportyBet share-slip flow. No customer login, password, OTP, PIN, or wager placement is used. Upstream WAF or service restrictions are reported without bypass.",
     val sportybetWafBlocked: Boolean = false,
     val isCheckingSportybet: Boolean = false,
     val isValidatingSportybet: Boolean = false,
@@ -189,7 +190,6 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
         }
         refreshCredentialMetadata()
         loadPersistentData()
-        seedVaultIfEmpty()
         refreshCounts()
     }
 
@@ -309,23 +309,76 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
                         scoreHome = fx.scoreHome,
                         scoreAway = fx.scoreAway,
                         venue = fx.venue,
-                        predictions = OmegaPredictionEngine.generatePredictions(fx.xGHome, fx.xGAway),
+                        // Fixture feeds do not include xG; do not manufacture predictions from defaults.
+                        predictions = emptyList(),
                         xGHome = fx.xGHome,
                         xGAway = fx.xGAway,
                         isLiveData = true,
                         providerSource = fx.providerSource
                     )
                 }
-                val combined = liveFixtures + OmegaRepository.initialFixtures.map {
-                    it.copy(isLiveData = false, providerSource = "Reference Seed")
-                }
+                // Reference/demo fixtures are intentionally excluded from operational results.
+                // Showing fabricated dates and expected-goal values beside live fixtures is misleading.
                 _uiState.update {
                     it.copy(
-                        fixtures = combined,
+                        fixtures = liveFixtures,
                         liveFixturesCount = liveFixtures.size,
-                        seededFixturesCount = OmegaRepository.initialFixtures.size
+                        seededFixturesCount = 0
                     )
                 }
+            }
+        }
+        viewModelScope.launch {
+            dao.observeSelectionBasket().collect { entities ->
+                val restored = entities.map { item ->
+                    val fixtureStatus = runCatching { FixtureStatus.valueOf(item.fixtureStatus) }
+                        .getOrDefault(FixtureStatus.UPCOMING)
+                    val predictionStatus = runCatching { PredictionStatus.valueOf(item.predictionStatus) }
+                        .getOrDefault(PredictionStatus.PENDING)
+                    val fixture = Fixture(
+                        id = item.fixtureId,
+                        competition = item.competition,
+                        homeTeam = Team(
+                            id = item.homeTeamId,
+                            name = item.homeTeamName,
+                            shortName = item.homeTeamShortName,
+                            logoUrl = item.homeTeamLogoUrl,
+                            leaguePosition = item.homeTeamLeaguePosition,
+                            form = item.homeTeamFormCsv.split(",").filter { it.isNotBlank() }
+                        ),
+                        awayTeam = Team(
+                            id = item.awayTeamId,
+                            name = item.awayTeamName,
+                            shortName = item.awayTeamShortName,
+                            logoUrl = item.awayTeamLogoUrl,
+                            leaguePosition = item.awayTeamLeaguePosition,
+                            form = item.awayTeamFormCsv.split(",").filter { it.isNotBlank() }
+                        ),
+                        kickoffTime = item.kickoffTime,
+                        dateString = item.dateString,
+                        status = fixtureStatus,
+                        scoreHome = item.scoreHome,
+                        scoreAway = item.scoreAway,
+                        venue = item.venue,
+                        predictions = emptyList(),
+                        xGHome = item.xGHome,
+                        xGAway = item.xGAway,
+                        isLiveData = item.isLiveData,
+                        providerSource = item.providerSource
+                    )
+                    val prediction = MarketPrediction(
+                        marketName = item.marketName,
+                        selection = item.selection,
+                        probability = item.probability,
+                        oddsDecimal = item.oddsDecimal,
+                        modelName = item.modelName,
+                        confidence = item.confidence,
+                        status = predictionStatus,
+                        settledResult = item.settledResult
+                    )
+                    Pair(fixture, prediction)
+                }
+                _uiState.update { it.copy(selectedPredictionsBasket = restored) }
             }
         }
         viewModelScope.launch {
@@ -421,38 +474,6 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
                     historicalTrainingEligibleCount = trainEligible
                 )
             }
-        }
-    }
-
-    private fun seedVaultIfEmpty() {
-        viewModelScope.launch(Dispatchers.IO) {
-            if (dao.getPredictionCount() > 0) return@launch
-            val nowFormatted = nowStr()
-            val entities = OmegaRepository.initialFixtures.flatMap { fixture ->
-                fixture.predictions.map { pred ->
-                    PredictionEntity(
-                        id = "vault-${fixture.id}-${pred.marketName}",
-                        fixtureId = fixture.id,
-                        marketName = pred.marketName,
-                        selection = pred.selection,
-                        probability = pred.probability,
-                        oddsDecimal = pred.oddsDecimal,
-                        modelName = pred.modelName,
-                        confidence = pred.confidence,
-                        status = pred.status.name,
-                        competition = fixture.competition,
-                        homeTeam = fixture.homeTeam.name,
-                        awayTeam = fixture.awayTeam.name,
-                        matchDate = fixture.dateString,
-                        modelVersion = OmegaPredictionEngine.MODEL_VERSION,
-                        sourceProvenance = "Reference Seed (Poisson-DixonColes)",
-                        creationTimestamp = nowFormatted,
-                        settlementStatus = "PENDING",
-                        trainingEligibility = false
-                    )
-                }
-            }
-            dao.insertPredictions(entities)
         }
     }
 
@@ -970,7 +991,9 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
                     sourceProvenance = if (fixture.isLiveData) "Live Fixture (${fixture.providerSource})" else "Reference Seed",
                     creationTimestamp = now,
                     settlementStatus = "PENDING",
-                    trainingEligibility = fixture.isLiveData
+                    // A live fixture feed does not prove historical kickoff/result-publication chronology.
+                    // Keep app-generated predictions out of model-training eligibility until backend evidence validates them.
+                    trainingEligibility = false
                 )
             }
             dao.insertPredictions(entities)
@@ -993,6 +1016,15 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun loadAiReport(fixture: Fixture) {
+        if (fixture.xGHome <= 0.0 || fixture.xGAway <= 0.0) {
+            _uiState.update {
+                it.copy(
+                    isAiLoading = false,
+                    aiReport = "Scouting report unavailable: this fixture feed does not provide verified expected-goal inputs. No xG estimate or market probabilities have been invented."
+                )
+            }
+            return
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(isAiLoading = true, aiReport = "") }
             val report = aiRepository.generateMatchScoutingReport(
@@ -1046,15 +1078,63 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun selectionBasketId(fixture: Fixture, prediction: MarketPrediction): String =
+        "${fixture.id}|${prediction.marketName}|${prediction.selection}"
+
+    private fun toSelectionBasketEntity(fixture: Fixture, prediction: MarketPrediction): SelectionBasketEntity {
+        return SelectionBasketEntity(
+            id = selectionBasketId(fixture, prediction),
+            fixtureId = fixture.id,
+            competition = fixture.competition,
+            homeTeamId = fixture.homeTeam.id,
+            homeTeamName = fixture.homeTeam.name,
+            homeTeamShortName = fixture.homeTeam.shortName,
+            homeTeamLogoUrl = fixture.homeTeam.logoUrl,
+            homeTeamLeaguePosition = fixture.homeTeam.leaguePosition,
+            homeTeamFormCsv = fixture.homeTeam.form.joinToString(","),
+            awayTeamId = fixture.awayTeam.id,
+            awayTeamName = fixture.awayTeam.name,
+            awayTeamShortName = fixture.awayTeam.shortName,
+            awayTeamLogoUrl = fixture.awayTeam.logoUrl,
+            awayTeamLeaguePosition = fixture.awayTeam.leaguePosition,
+            awayTeamFormCsv = fixture.awayTeam.form.joinToString(","),
+            kickoffTime = fixture.kickoffTime,
+            dateString = fixture.dateString,
+            fixtureStatus = fixture.status.name,
+            scoreHome = fixture.scoreHome,
+            scoreAway = fixture.scoreAway,
+            venue = fixture.venue,
+            xGHome = fixture.xGHome,
+            xGAway = fixture.xGAway,
+            isLiveData = fixture.isLiveData,
+            providerSource = fixture.providerSource,
+            marketName = prediction.marketName,
+            selection = prediction.selection,
+            probability = prediction.probability,
+            oddsDecimal = prediction.oddsDecimal,
+            modelName = prediction.modelName,
+            confidence = prediction.confidence,
+            predictionStatus = prediction.status.name,
+            settledResult = prediction.settledResult,
+            selectedAt = nowStr()
+        )
+    }
+
     fun togglePredictionSelection(fixture: Fixture, prediction: MarketPrediction) {
+        val itemId = selectionBasketId(fixture, prediction)
+        val wasSelected = _uiState.value.selectedPredictionsBasket.any {
+            selectionBasketId(it.first, it.second) == itemId
+        }
         _uiState.update { state ->
             val currentBasket = state.selectedPredictionsBasket.toMutableList()
             val idx = currentBasket.indexOfFirst {
-                it.first.id == fixture.id &&
-                    it.second.marketName == prediction.marketName &&
-                    it.second.selection == prediction.selection
+                selectionBasketId(it.first, it.second) == itemId
             }
-            if (idx >= 0) currentBasket.removeAt(idx) else currentBasket.add(Pair(fixture, prediction))
+            if (wasSelected) {
+                if (idx >= 0) currentBasket.removeAt(idx)
+            } else if (idx < 0) {
+                currentBasket.add(Pair(fixture, prediction))
+            }
             state.copy(
                 selectedPredictionsBasket = currentBasket,
                 sportybetValidationPassed = false,
@@ -1063,18 +1143,29 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
                 sportybetLastError = ""
             )
         }
+        viewModelScope.launch {
+            if (wasSelected) dao.deleteSelectionBasketItem(itemId)
+            else dao.upsertSelectionBasketItem(toSelectionBasketEntity(fixture, prediction))
+        }
     }
 
     fun selectAllPredictions() {
-        _uiState.update { state ->
-            val all = state.fixtures.flatMap { fx -> fx.predictions.map { pred -> Pair(fx, pred) } }
-            state.copy(
+        val all = _uiState.value.fixtures
+            .flatMap { fx -> fx.predictions.map { pred -> Pair(fx, pred) } }
+            .distinctBy { selectionBasketId(it.first, it.second) }
+        _uiState.update {
+            it.copy(
                 selectedPredictionsBasket = all,
                 sportybetValidationPassed = false,
                 sportybetValidatedItems = emptyList(),
                 sportybetValidatedCombinedOdds = null,
                 sportybetLastError = ""
             )
+        }
+        viewModelScope.launch {
+            dao.replaceSelectionBasket(all.map { (fixture, prediction) ->
+                toSelectionBasketEntity(fixture, prediction)
+            })
         }
     }
 
@@ -1088,6 +1179,7 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
                 sportybetLastError = ""
             )
         }
+        viewModelScope.launch { dao.clearSelectionBasket() }
     }
 
     private fun buildSportyBetPayloads(basket: List<Pair<Fixture, MarketPrediction>>): List<SportyBetSelectionPayload> {
@@ -1192,6 +1284,7 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
                     timestamp = nowFormatted,
                     status = "Active SportyBet Code"
                 )
+                dao.clearSelectionBasket()
                 dao.insertBooking(
                     BookingEntity(
                         id = newCode.id,
@@ -1279,68 +1372,40 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
     fun triggerModelRetraining(modelId: String) {
         viewModelScope.launch {
             val now = nowStr()
-            val settled = withContext(Dispatchers.IO) {
-                _historicalPredictions.value.filter {
-                    it.settlementStatus == "SETTLED_WON" || it.settlementStatus == "SETTLED_LOST"
-                }
-            }
             val eligibleHist = withContext(Dispatchers.IO) {
                 dao.getHistoricalCountByStatus(FootballDataCsvParser.STATUS_TRAINING_ELIGIBLE)
             }
 
-            if (settled.size < 10) {
-                val note = "Need ≥10 settled predictions for on-device evaluation (found ${settled.size}; training-eligible historical rows: $eligibleHist)."
-                dao.upsertTrainingJob(
-                    TrainingJobEntity("job-${System.currentTimeMillis()}", modelId, "Insufficient Data", now, now, sampleCount = settled.size, notes = note)
-                )
-                dao.insertAuditLog(
-                    AuditLogEntity("eval-skip-${System.currentTimeMillis()}", now, "Model Evaluation", note, "model_evaluator", "Insufficient Data")
-                )
-                _uiState.update { it.copy(adminStatusMessage = note) }
-                return@launch
+            // Never manufacture feature values, match dates, or outcomes from settled
+            // predictions. A prediction vault is not a chronological training dataset.
+            val note = if (eligibleHist == 0) {
+                "Training blocked: 0 historically eligible records. The imported WFD snapshot lacks evidenced kickoff and result-publication timestamps. No synthetic samples or evaluation metrics were generated."
+            } else {
+                "Training blocked: $eligibleHist eligible historical records are reported, but the on-device training/evaluation pipeline has not yet demonstrated a provenance-preserving chronological feature/label split. No synthetic samples or evaluation metrics were generated."
             }
-
-            val records = settled.mapIndexed { idx, p ->
-                HistoricalMatchRecord(
-                    matchId = p.fixtureId,
-                    dateEpoch = idx.toLong(),
-                    homeXg = 1.4,
-                    awayXg = 1.1,
-                    actualHomeGoals = if (p.settlementStatus == "SETTLED_WON") 2 else 0,
-                    actualAwayGoals = 1,
-                    predictedHomeWinProb = p.probability,
-                    predictedOver25Prob = p.probability
-                )
-            }
-            val split = OmegaModelPipeline.splitChronologically(records)
-            val metrics = OmegaModelPipeline.evaluateModelOnTestSplit(split.testSet)
-            val summary = "On-device evaluation completed for $modelId (n=${metrics.sampleSize}, Brier=${metrics.brierScore}, LogLoss=${metrics.logLoss}, ECE=${metrics.ece})."
 
             dao.upsertTrainingJob(
-                TrainingJobEntity("job-${System.currentTimeMillis()}", modelId, "Evaluated (On-Device)", now, now, sampleCount = metrics.sampleSize, brierScore = metrics.brierScore, logLoss = metrics.logLoss, notes = summary)
-            )
-            dao.upsertModelVersions(
-                listOf(
-                    ModelVersionEntity(
-                        id = "$modelId-${System.currentTimeMillis()}",
-                        name = modelId,
-                        family = "On-Device Evaluation",
-                        version = OmegaPredictionEngine.MODEL_VERSION,
-                        marketsSupported = "1X2, DC, DNB, O/U, BTTS, CS, AH, EH",
-                        logLoss = metrics.logLoss,
-                        brierScore = metrics.brierScore,
-                        accuracy = metrics.winRate,
-                        calibrationError = metrics.ece,
-                        datasetSize = settled.size,
-                        eligibleTrainingRecords = eligibleHist,
-                        status = "Evaluated",
-                        trainedAt = now,
-                        source = "Local Settled Vault",
-                        isChampion = false
-                    )
+                TrainingJobEntity(
+                    "job-${System.currentTimeMillis()}",
+                    modelId,
+                    "Blocked — Temporal Data Validation",
+                    now,
+                    now,
+                    sampleCount = eligibleHist,
+                    notes = note
                 )
             )
-            _uiState.update { it.copy(adminStatusMessage = summary) }
+            dao.insertAuditLog(
+                AuditLogEntity(
+                    "training-blocked-${System.currentTimeMillis()}",
+                    now,
+                    "Model Training",
+                    note,
+                    "model_evaluator",
+                    "Blocked"
+                )
+            )
+            _uiState.update { it.copy(adminStatusMessage = note) }
         }
     }
 

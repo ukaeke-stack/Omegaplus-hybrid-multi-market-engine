@@ -4,8 +4,8 @@ Football Data Truth Engine for OMEGAPLUS HYBRID.
 Separates data strictly into 5 auditable stages:
 1. raw_imports (immutable raw payload + SHA-256 hash)
 2. canonical_matches (validated, deduplicated, fingerprint-reconciled)
-3. TRAINING_ELIGIBLE (strict: exact kickoff timestamp + valid FT score + provenance
-   + source observation timestamp — never invents missing timestamps!)
+3. TRAINING_ELIGIBLE (strict: exact kickoff + valid FT score + provenance +
+   pre-kickoff source observation + post-kickoff result availability — never invents timestamps!)
 4. predictions_vault (append-only published predictions)
 5. settlements (market-specific win/loss/push/void outcomes)
 """
@@ -133,19 +133,42 @@ def validate_and_classify(item: RawMatchInput) -> tuple[bool, str, Optional[int]
         return False, CHRONO_IMPORTED_ONLY, None, errors
 
     kickoff_epoch = parse_iso_to_epoch(item.kickoff_timestamp)
+    observation_epoch = parse_iso_to_epoch(item.source_observation_timestamp)
+    result_epoch = parse_iso_to_epoch(item.result_availability_timestamp)
     has_ft = item.ft_home is not None and item.ft_away is not None
     is_finished = item.match_status.upper() in {"FT", "AET", "PEN", "FINISHED"}
-    has_obs = bool(item.source_observation_timestamp and item.source_observation_timestamp.strip())
     has_date = bool((item.kickoff_timestamp or item.match_date or "").strip())
 
-    if is_finished and has_ft and kickoff_epoch is not None and has_obs:
+    # Strict chronology: the feature/source observation must predate kickoff,
+    # and the independently observed result must postdate kickoff. A historical
+    # fetch performed after the match cannot be relabelled as a pre-match snapshot.
+    if (
+        is_finished
+        and has_ft
+        and kickoff_epoch is not None
+        and observation_epoch is not None
+        and result_epoch is not None
+        and observation_epoch < kickoff_epoch
+        and result_epoch > kickoff_epoch
+    ):
         return True, CHRONO_TRAINING_ELIGIBLE, kickoff_epoch, []
     if is_finished and has_ft and has_date:
         return True, CHRONO_STATISTICALLY_USABLE, kickoff_epoch, []
     return True, CHRONO_IMPORTED_ONLY, kickoff_epoch, []
 
 
-def ingest_matches(db: OmegaDatabase, records: list[RawMatchInput]) -> IngestionReport:
+def ingest_matches(
+    db: OmegaDatabase,
+    records: list[RawMatchInput],
+    *,
+    trusted_server_observation: bool = False,
+) -> IngestionReport:
+    """Ingest records; only server-observed provider snapshots may qualify for training.
+
+    Public dataset-ingest callers can submit timestamps and provenance strings, but
+    those claims are not independent evidence. The API-Football server adapter is
+    the only current caller permitted to assert its own observation chronology.
+    """
     report = IngestionReport(raw_received=len(records))
     retrieved_ts = _now_iso()
 
@@ -154,6 +177,32 @@ def ingest_matches(db: OmegaDatabase, records: list[RawMatchInput]) -> Ingestion
         sha_hash = hashlib.sha256(raw_payload.encode("utf-8")).hexdigest()
         raw_id = f"raw-{rec.provider}-{rec.provider_match_id}"
         valid, chrono_status, kickoff_epoch, errors = validate_and_classify(rec)
+
+        # Keep every distinct provider observation, including later result updates.
+        # raw_imports remains the first-seen immutable record; this event ledger
+        # preserves the full append-only evidence sequence for audit/replay.
+        raw_event_id = f"raw-event-{rec.provider}-{rec.provider_match_id}-{sha_hash[:16]}"
+        db.execute(
+            "INSERT INTO raw_import_events (id, source_provider, source_record_id, source_version, payload_json, sha256_hash, retrieved_timestamp, source_observation_timestamp, result_availability_timestamp, validation_status, validation_errors, trusted_server_observation) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT (source_provider, source_record_id, sha256_hash) DO NOTHING",
+            (
+                raw_event_id,
+                rec.provider,
+                rec.provider_match_id,
+                rec.source_version,
+                raw_payload,
+                sha_hash,
+                retrieved_ts,
+                rec.source_observation_timestamp,
+                rec.result_availability_timestamp,
+                STATUS_VALIDATED if valid else STATUS_REJECTED,
+                ",".join(errors),
+                db.bool_param(trusted_server_observation),
+            ),
+        )
+        if valid and chrono_status == CHRONO_TRAINING_ELIGIBLE and not trusted_server_observation:
+            chrono_status = CHRONO_STATISTICALLY_USABLE
 
         existing_raw = db.fetch_one(
             "SELECT id, sha256_hash FROM raw_imports WHERE source_provider = ? AND source_record_id = ?",
@@ -189,12 +238,35 @@ def ingest_matches(db: OmegaDatabase, records: list[RawMatchInput]) -> Ingestion
         canonical_id = f"cm-{rec.provider}-{rec.provider_match_id}"
 
         existing_by_provider = db.fetch_one(
-            "SELECT id, match_status, ft_home, ft_away, chronology_status FROM canonical_matches WHERE provider = ? AND provider_match_id = ?",
+            "SELECT id, match_status, ft_home, ft_away, chronology_status, source_observation_timestamp FROM canonical_matches WHERE provider = ? AND provider_match_id = ?",
             (rec.provider, rec.provider_match_id),
         )
         if existing_by_provider is not None:
+            # Only the backend's own provider adapter may reconcile a trusted
+            # pre-match fixture with a later result. Public uploads cannot
+            # overwrite the score or chronology of an already observed fixture.
+            if (
+                existing_by_provider["ft_home"] is None
+                and rec.ft_home is not None
+                and not trusted_server_observation
+            ):
+                report.duplicates_skipped += 1
+                continue
+
             # Reconcile result update if a previously upcoming match is now finished
             if existing_by_provider["ft_home"] is None and rec.ft_home is not None:
+                # Preserve the original pre-match observation from the first
+                # ingestion; the result update itself is a later observation.
+                original_observation = existing_by_provider.get("source_observation_timestamp")
+                effective_rec = RawMatchInput(
+                    **{
+                        **asdict(rec),
+                        "source_observation_timestamp": original_observation or rec.source_observation_timestamp,
+                    }
+                )
+                _, updated_chrono_status, _, _ = validate_and_classify(effective_rec)
+                if updated_chrono_status == CHRONO_TRAINING_ELIGIBLE and not trusted_server_observation:
+                    updated_chrono_status = CHRONO_STATISTICALLY_USABLE
                 db.execute(
                     "UPDATE canonical_matches SET match_status = ?, ft_home = ?, ft_away = ?, ht_home = ?, ht_away = ?, "
                     "corners_home = ?, corners_away = ?, cards_home = ?, cards_away = ?, shots_home = ?, shots_away = ?, "
@@ -215,7 +287,7 @@ def ingest_matches(db: OmegaDatabase, records: list[RawMatchInput]) -> Ingestion
                         rec.shots_on_target_home,
                         rec.shots_on_target_away,
                         rec.result_availability_timestamp,
-                        chrono_status,
+                        updated_chrono_status,
                         retrieved_ts,
                         existing_by_provider["id"],
                     ),

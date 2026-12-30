@@ -17,17 +17,22 @@ Provides:
 from __future__ import annotations
 
 import asyncio
+import json
 import hmac
+import math
 import os
 import time
 import uuid
+from datetime import datetime, timezone
 from contextlib import asynccontextmanager
 from typing import Any, List, Optional
 
 import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
+
+from omegaplus_engine.models.dixon_coles import dixon_coles_probabilities
 
 from .credentials import BackendCredentialVault, redact_secret
 from .db import OmegaDatabase
@@ -39,9 +44,8 @@ from .ml_pipeline import (
     build_model_catalog_status,
     compute_roi_pct,
     detect_optional_ml_engines,
-    fit_dixon_coles_rho,
-    fit_elo_and_poisson,
     predict_1x2_probs,
+    predict_expected_goals,
     walk_forward_evaluate,
 )
 from .settlement import persist_predictions_append_only, run_settlement_pass
@@ -56,6 +60,9 @@ from .truth_engine import (
     RawMatchInput,
     ingest_matches,
 )
+from .training_eligibility import canonical_row_is_trainable
+from .prediction_eligibility import validate_pre_match_fixture
+from .model_provenance import build_training_lineage, encode_training_lineage, prediction_provenance
 
 logger = get_logger("omegaplus.api")
 
@@ -64,7 +71,7 @@ db = OmegaDatabase()
 db.run_migrations()
 vault = BackendCredentialVault(db=db)
 sportybet_client = SportyBetNigeriaClient(
-    base_url=os.environ.get("SPORTYBET_PARTNER_BASE_URL") or os.environ.get("SPORTYBET_BASE_URL", SPORTYBET_ORIGIN)
+    base_url=os.environ.get("SPORTYBET_API_BASE_URL") or os.environ.get("SPORTYBET_PARTNER_BASE_URL") or os.environ.get("SPORTYBET_BASE_URL", SPORTYBET_ORIGIN)
 )
 
 
@@ -196,11 +203,12 @@ class DatasetIngestRequest(BaseModel):
 
 
 class TrainRequest(BaseModel):
-    model_name: str = "Omega-Hybrid-Elo-DC"
+    model_name: str = "Omega-Poisson-DixonColes"
     samples: List[SamplePayload] = []
 
 
 class PredictRequest(BaseModel):
+    competition: Optional[str] = None
     home_team: str
     away_team: str
 
@@ -221,6 +229,12 @@ class AuxStatsPayload(BaseModel):
     sot_home_avg: Optional[float] = None
     sot_away_avg: Optional[float] = None
     sot_sample_count: int = 0
+
+
+class MultiMarketModelRequest(BaseModel):
+    home_expected_goals: float = Field(gt=0, le=100)
+    away_expected_goals: float = Field(gt=0, le=100)
+    rho: float = 0.0
 
 
 class GeneratePredictionsRequest(BaseModel):
@@ -576,7 +590,9 @@ async def af_fixtures(
                     data_provenance="API-Football v3",
                 )
             )
-        rep = ingest_matches(db, raw_inputs)
+        # This call is made only after the backend itself fetched the provider
+        # response. Public dataset-ingest requests cannot assert trusted chronology.
+        rep = ingest_matches(db, raw_inputs, trusted_server_observation=True)
         report = rep.__dict__
     return {"count": len(items), "rate_limit_remaining": rem, "rate_limit_limit": lim, "ingestion_report": report, "fixtures": items}
 
@@ -698,24 +714,63 @@ def dataset_status():
 # --- Multi-Market Predictions & Append-Only History Vault ---
 @app.post("/api/v1/predictions/generate", dependencies=[Depends(require_https), Depends(require_auth)])
 def generate_predictions(req: GeneratePredictionsRequest):
+    # Expected-goal overrides are deliberately rejected here. Accepting caller-supplied
+    # rates while labelling the result with a trained champion would misrepresent the
+    # model provenance; accepting them without a champion would publish an untrained
+    # baseline as though it were a production prediction.
+    if req.home_xg is not None or req.away_xg is not None:
+        raise HTTPException(
+            status_code=422,
+            detail="Caller-supplied expected goals are not accepted by the production prediction route. Expected goals must come from the active trained champion pipeline.",
+        )
+
     champ = registry.get_champion()
-    if req.home_xg is not None and req.away_xg is not None:
-        h_xg = req.home_xg
-        a_xg = req.away_xg
-        model_id = champ.model_name if champ else "Poisson-DixonColes-Baseline"
-        model_ver = champ.version_id if champ else "baseline-untrained"
-        rho = champ.rho_dixon_coles if champ else -0.11
-    elif champ is not None:
-        h_xg = max(0.25, champ.league_avg_home_goals * champ.team_attack.get(req.home_team, 1.0) * champ.team_defense.get(req.away_team, 1.0))
-        a_xg = max(0.25, champ.league_avg_away_goals * champ.team_attack.get(req.away_team, 1.0) * champ.team_defense.get(req.home_team, 1.0))
-        model_id = champ.model_name
-        model_ver = champ.version_id
-        rho = champ.rho_dixon_coles
-    else:
+    if champ is None:
         raise HTTPException(
             status_code=424,
-            detail="No trained champion model available and no explicit home_xg/away_xg provided.",
+            detail="No trained champion model is available. Prediction generation is blocked until a validated champion is promoted.",
         )
+
+    fixture = db.fetch_one(
+        "SELECT id, kickoff_timestamp, source_observation_timestamp, match_status, "
+        "competition, home_team, away_team FROM canonical_matches WHERE id = ?",
+        (req.fixture_id,),
+    )
+    if fixture is None:
+        raise HTTPException(status_code=404, detail="Fixture is not present in the canonical database.")
+    generated_at = datetime.now(timezone.utc)
+    valid, reason = validate_pre_match_fixture(
+        fixture,
+        generated_at_utc=generated_at,
+        requested_kickoff_timestamp=req.kickoff_timestamp,
+        requested_competition=req.competition,
+        requested_home_team=req.home_team,
+        requested_away_team=req.away_team,
+        model_trained_at_epoch=getattr(champ, "trained_at_epoch", None),
+    )
+    if not valid:
+        raise HTTPException(status_code=422, detail=reason)
+    model_row = db.fetch_one(
+        "SELECT notes FROM model_versions WHERE version_id = ?",
+        (champ.version_id,),
+    )
+    try:
+        trusted_provenance = prediction_provenance(
+            model_row.get("notes") if model_row else None,
+            source="Production Champion",
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=424, detail=str(exc)) from exc
+
+    try:
+        h_xg, a_xg = predict_expected_goals(
+            champ, req.competition, req.home_team, req.away_team
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    model_id = champ.model_name
+    model_ver = champ.version_id
+    rho = champ.rho_dixon_coles
 
     aux = AuxiliaryStatsInput(**req.aux.model_dump()) if req.aux else None
     preds, skipped = generate_multi_market_predictions(
@@ -728,7 +783,7 @@ def generate_predictions(req: GeneratePredictionsRequest):
         away_xg=a_xg,
         model_id=model_id,
         model_version=model_ver,
-        data_provenance=req.data_provenance,
+        data_provenance=trusted_provenance,
         rho=rho,
         sample_count=req.sample_count,
         aux=aux,
@@ -815,14 +870,18 @@ def list_models():
 
 @app.get("/api/v1/models/catalog", dependencies=[Depends(require_https), Depends(require_auth)])
 def model_catalog():
+    # This catalogue describes production-ready families, not merely
+    # candidate artifacts that have completed a fitting pass.
     db_trained = db.fetch_all(
-        f"SELECT DISTINCT family FROM model_versions WHERE trained_flag = {db.bool_literal(True)}"
+        f"SELECT DISTINCT family FROM model_versions WHERE trained_flag = {db.bool_literal(True)} AND status = 'Champion'"
     )
     trained_families = {r["family"] for r in db_trained}
-    for m in registry.list_models():
-        trained_families.add("DixonColes")
-        trained_families.add("DynamicElo")
-        trained_families.add("Poisson")
+    for model in registry.list_models():
+        # The active production artifact uses Poisson goal rates with a
+        # Dixon-Coles low-score adjustment. Elo ratings are retained as
+        # metadata but are not consumed by the production probability function.
+        if model.get("status") == "Champion":
+            trained_families.update({"DixonColes", "Poisson"})
     return {
         "catalog": build_model_catalog_status(trained_families),
         "available_engines": detect_optional_ml_engines(),
@@ -841,26 +900,42 @@ def list_audit_logs():
 
 @app.post("/api/v1/models/train", dependencies=[Depends(require_https), Depends(require_auth)])
 def train_model(req: TrainRequest):
-    samples_list = list(req.samples)
-    if not samples_list:
-        rows = db.fetch_all(
-            "SELECT id, kickoff_epoch, home_team, away_team, ft_home, ft_away, competition "
-            "FROM canonical_matches WHERE chronology_status = ? AND kickoff_epoch IS NOT NULL "
-            "AND ft_home IS NOT NULL AND ft_away IS NOT NULL ORDER BY kickoff_epoch ASC",
-            (CHRONO_TRAINING_ELIGIBLE,),
+    # Training inputs must come only from the canonical database after the
+    # Truth Engine has classified their chronology. Caller-supplied samples
+    # bypass source provenance and must never be accepted for model training.
+    if req.samples:
+        raise HTTPException(
+            status_code=422,
+            detail="Caller-supplied training samples are not accepted. Import records through the Truth Engine and train only from TRAINING_ELIGIBLE canonical rows.",
         )
-        samples_list = [
-            SamplePayload(
-                match_id=r["id"],
-                kickoff_epoch=int(r["kickoff_epoch"]),
-                home_team=r["home_team"],
-                away_team=r["away_team"],
-                home_goals=int(r["ft_home"]),
-                away_goals=int(r["ft_away"]),
-                league=r["competition"],
-            )
-            for r in rows
-        ]
+
+    training_cutoff_utc = datetime.now(timezone.utc)
+    rows = db.fetch_all(
+        "SELECT id, kickoff_epoch, kickoff_timestamp, source_observation_timestamp, "
+        "result_availability_timestamp, home_team, away_team, ft_home, ft_away, competition "
+        "FROM canonical_matches WHERE chronology_status = ? AND kickoff_epoch IS NOT NULL "
+        "AND ft_home IS NOT NULL AND ft_away IS NOT NULL ORDER BY kickoff_epoch ASC",
+        (CHRONO_TRAINING_ELIGIBLE,),
+    )
+    # Re-check the stored timestamps at the final training boundary. This
+    # deliberately fails closed if a row was manually altered, migrated with
+    # incomplete provenance, or otherwise lost its chronology evidence.
+    eligible_rows = [
+        row for row in rows
+        if canonical_row_is_trainable(row, training_cutoff_utc=training_cutoff_utc)
+    ]
+    samples_list = [
+        SamplePayload(
+            match_id=r["id"],
+            kickoff_epoch=int(r["kickoff_epoch"]),
+            home_team=r["home_team"],
+            away_team=r["away_team"],
+            home_goals=int(r["ft_home"]),
+            away_goals=int(r["ft_away"]),
+            league=r["competition"],
+        )
+        for r in eligible_rows
+    ]
 
     if len(samples_list) < 20:
         msg = f"At least 20 chronologically ordered eligible matches are required (found {len(samples_list)})."
@@ -868,11 +943,33 @@ def train_model(req: TrainRequest):
         db.record_job("model_train", "INSUFFICIENT_DATA", summary=msg)
         raise HTTPException(status_code=400, detail=msg)
 
+    training_lineage = build_training_lineage(
+        eligible_rows, training_cutoff_utc=training_cutoff_utc
+    )
     samples = [MatchSample(**s.model_dump()) for s in samples_list]
-    _, att, dfn, avg_h, avg_a = fit_elo_and_poisson(samples)
-    tuned_rho = fit_dixon_coles_rho(samples, att, dfn, avg_h, avg_a)
+    distinct_kickoffs = len({sample.kickoff_epoch for sample in samples})
+    if distinct_kickoffs < 3:
+        msg = (
+            "At least three distinct kickoff-time groups are required to create "
+            "independent training, validation and test partitions."
+        )
+        registry.record_job(
+            f"job-{int(time.time() * 1000)}", req.model_name, "Insufficient Temporal Coverage",
+            len(samples), None, None, msg,
+        )
+        db.record_job("model_train", "INSUFFICIENT_TEMPORAL_COVERAGE", summary=msg)
+        raise HTTPException(status_code=400, detail=msg)
+
+    # The registry owns the chronological split and fits rho on its
+    # training partition. Do not fit this parameter on the full dataset here.
     wf = walk_forward_evaluate(samples, folds=3)
-    artifact = registry.train_and_register(samples, model_name=req.model_name, rho=tuned_rho)
+    artifact = registry.train_and_register(
+        samples,
+        model_name=req.model_name,
+        walk_forward_folds=wf["folds_executed"],
+        walk_forward_report=wf,
+    )
+    tuned_rho = artifact.rho_dixon_coles
 
     db.execute(
         "INSERT INTO model_versions (version_id, model_name, family, status, trained_flag, train_size, val_size, test_size, brier_score, log_loss, ece, accuracy, roi_pct, trained_at_epoch, notes) "
@@ -892,7 +989,10 @@ def train_model(req: TrainRequest):
             artifact.test_metrics.accuracy,
             None,
             artifact.trained_at_epoch,
-            f"rho={tuned_rho}, wf_folds={wf['folds_executed']}",
+            encode_training_lineage(
+                training_lineage, rho=tuned_rho,
+                walk_forward_folds=wf["folds_executed"],
+            ),
         ),
     )
     db.execute(
@@ -909,14 +1009,26 @@ def train_model(req: TrainRequest):
             artifact.test_metrics.ece,
             None,
             db.bool_param(artifact.status == "Champion"),
-            f"wf_mean_brier={wf['mean_brier']}, wf_mean_ll={wf['mean_log_loss']}",
+            encode_training_lineage(
+                training_lineage, rho=tuned_rho,
+                walk_forward_folds=wf["folds_executed"],
+            ),
             artifact.trained_at_epoch,
         ),
     )
     db.record_job(
         "model_train",
         artifact.status.upper(),
-        summary=f"Trained {artifact.version_id}: n={len(samples)}, Brier={artifact.test_metrics.brier_score}, LogLoss={artifact.test_metrics.log_loss}, rho={tuned_rho}",
+        summary=(
+            f"Candidate {artifact.version_id}: n={len(samples)}, "
+            f"holdout_n={artifact.test_metrics.sample_size}, "
+            f"Brier={artifact.test_metrics.brier_score}, "
+            f"LogLoss={artifact.test_metrics.log_loss}, "
+            f"walk_forward_folds={wf['folds_executed']}, "
+            f"walk_forward_brier={wf['mean_brier']}, "
+            f"status={artifact.status}; "
+            f"{'promoted after passing quality gates' if artifact.status == 'Champion' else 'retained as Challenger; champion promotion gates not met'}"
+        ),
         job_id=artifact.version_id,
     )
     return {
@@ -929,7 +1041,34 @@ def train_model(req: TrainRequest):
         "ece": artifact.test_metrics.ece,
         "accuracy": artifact.test_metrics.accuracy,
         "walk_forward": wf,
-        "message": f"Trained on {artifact.train_size} matches, evaluated on {artifact.test_size} out-of-sample matches.",
+        "competition_baselines": {
+            name: {
+                "eligible_training_matches": rates.get("matches", 0),
+                "prediction_enabled": rates.get("matches", 0) >= 30,
+            }
+            for name, rates in artifact.league_goal_rates.items()
+        },
+        "promotion_gate": {
+            "status": artifact.status,
+            "walk_forward_folds_required": 3,
+            "walk_forward_folds_passed": wf["folds_executed"],
+            "uniform_1x2_brier_reference": round(1.0 / 3.0, 4),
+            "uniform_1x2_log_loss_reference": round(math.log(3.0), 4),
+            "maximum_ece": 0.20,
+            "holdout_sample_count": artifact.test_metrics.sample_size,
+            "holdout_brier": artifact.test_metrics.brier_score,
+            "holdout_log_loss": artifact.test_metrics.log_loss,
+            "holdout_ece": artifact.test_metrics.ece,
+            "walk_forward_brier": wf["mean_brier"],
+            "walk_forward_log_loss": wf["mean_log_loss"],
+            "walk_forward_ece": wf["mean_ece"],
+        },
+        "message": (
+            f"Candidate trained on {artifact.train_size} matches and evaluated on "
+            f"{artifact.test_metrics.sample_size} supported-competition holdout matches. "
+            f"{'It passed the promotion gates and is now Champion.' if artifact.status == 'Champion' else 'It remains a Challenger because the required walk-forward or holdout quality gates were not met.'} "
+            f"Production predictions require at least 30 eligible training matches per competition."
+        ),
     }
 
 
@@ -946,8 +1085,17 @@ def predict_match(req: PredictRequest):
     champ = registry.get_champion()
     if champ is None:
         raise HTTPException(status_code=404, detail="No trained champion model available.")
-    h_xg = max(0.25, champ.league_avg_home_goals * champ.team_attack.get(req.home_team, 1.0) * champ.team_defense.get(req.away_team, 1.0))
-    a_xg = max(0.25, champ.league_avg_away_goals * champ.team_attack.get(req.away_team, 1.0) * champ.team_defense.get(req.home_team, 1.0))
+    if champ.league_goal_rates and not req.competition:
+        raise HTTPException(
+            status_code=422,
+            detail="Competition is required for competition-specific prediction.",
+        )
+    try:
+        h_xg, a_xg = predict_expected_goals(
+            champ, req.competition or "Unknown", req.home_team, req.away_team
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     p_home, p_draw, p_away = predict_1x2_probs(h_xg, a_xg, rho=champ.rho_dixon_coles)
     return {
         "model_version": champ.version_id,
@@ -956,6 +1104,29 @@ def predict_match(req: PredictRequest):
         "p_home": round(p_home, 4),
         "p_draw": round(p_draw, 4),
         "p_away": round(p_away, 4),
+    }
+
+
+@app.post(
+    "/api/v1/engine/dixon-coles/multi-market",
+    dependencies=[Depends(require_https), Depends(require_auth)],
+)
+def engine_dixon_coles_multi_market(req: MultiMarketModelRequest):
+    """Run the consolidated statistical engine without claiming trained-model status."""
+    try:
+        result = dixon_coles_probabilities(
+            req.home_expected_goals,
+            req.away_expected_goals,
+            rho=req.rho,
+        )
+    except (ValueError, ArithmeticError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {
+        **result,
+        "engine_version": "consolidated-dixon-coles-v1",
+        "training_status": "statistical_component_not_trained",
+        "validation_status": "not_established_by_this_endpoint",
+        "data_source": "caller_supplied_expected_goals",
     }
 
 
@@ -971,7 +1142,7 @@ def admin_overview():
     recent_jobs = db.fetch_all("SELECT * FROM background_jobs ORDER BY started_at_epoch DESC LIMIT 15")
     recent_errors = db.fetch_all("SELECT * FROM audit_logs WHERE status IN ('error', 'warn') ORDER BY timestamp_epoch DESC LIMIT 15")
     db_trained = db.fetch_all(
-        f"SELECT DISTINCT family FROM model_versions WHERE trained_flag = {db.bool_literal(True)}"
+        f"SELECT DISTINCT family FROM model_versions WHERE trained_flag = {db.bool_literal(True)} AND status = 'Champion'"
     )
     trained_families = {r["family"] for r in db_trained}
     return {
@@ -1121,9 +1292,41 @@ async def _execute_admin_job(job_name: str) -> dict[str, Any]:
                 jid = db.record_job("generate_predictions", "SKIPPED", summary=msg)
                 return {"job_id": jid, "job_name": job_name, "status": "SKIPPED", "summary": msg}
             persisted_total = 0
+            model_row = db.fetch_one(
+                "SELECT notes FROM model_versions WHERE version_id = ?",
+                (champ.version_id,),
+            )
+            try:
+                trusted_provenance = prediction_provenance(
+                    model_row.get("notes") if model_row else None,
+                    source="Scheduled Production Champion",
+                )
+            except ValueError as exc:
+                msg = f"Skipped prediction generation: {exc}"
+                jid = db.record_job("generate_predictions", "BLOCKED", summary=msg)
+                return {"job_id": jid, "job_name": job_name, "status": "BLOCKED", "summary": msg}
+            generated_at = datetime.now(timezone.utc)
             for m in upcoming:
-                h_xg = max(0.25, champ.league_avg_home_goals * champ.team_attack.get(m["home_team"], 1.0) * champ.team_defense.get(m["away_team"], 1.0))
-                a_xg = max(0.25, champ.league_avg_away_goals * champ.team_attack.get(m["away_team"], 1.0) * champ.team_defense.get(m["home_team"], 1.0))
+                valid, reason = validate_pre_match_fixture(
+                    m,
+                    generated_at_utc=generated_at,
+                    requested_kickoff_timestamp=m.get("kickoff_timestamp"),
+                    model_trained_at_epoch=getattr(champ, "trained_at_epoch", None),
+                )
+                if not valid:
+                    logger.info("Skipping fixture %s: %s", m.get("id"), reason)
+                    continue
+                try:
+                    h_xg, a_xg = predict_expected_goals(
+                        champ, m["competition"], m["home_team"], m["away_team"]
+                    )
+                except ValueError as exc:
+                    logger.warning(
+                        "Skipping fixture %s: %s",
+                        m.get("id"),
+                        redact_log_text(str(exc)),
+                    )
+                    continue
                 preds, _ = generate_multi_market_predictions(
                     fixture_id=m["id"],
                     competition=m["competition"],
@@ -1134,7 +1337,7 @@ async def _execute_admin_job(job_name: str) -> dict[str, Any]:
                     away_xg=a_xg,
                     model_id=champ.model_name,
                     model_version=champ.version_id,
-                    data_provenance="Scheduled Cloud Job (Champion Model)",
+                    data_provenance=trusted_provenance,
                     sample_count=champ.train_size,
                     odds_home=m.get("odds_home"),
                     odds_draw=m.get("odds_draw"),
@@ -1153,7 +1356,7 @@ async def _execute_admin_job(job_name: str) -> dict[str, Any]:
             msg = f"Skipped auto-retrain: need >=30 chronologically eligible matches (found {eligible})."
             jid = db.record_job("evaluate_retrain", "INSUFFICIENT_DATA", summary=msg)
             return {"job_id": jid, "job_name": job_name, "status": "INSUFFICIENT_DATA", "summary": msg}
-        res = train_model(TrainRequest(model_name="Omega-Auto-Elo-DC"))
+        res = train_model(TrainRequest(model_name="Omega-Auto-Poisson-DixonColes"))
         return {"job_id": res["job_id"], "job_name": job_name, "status": res["status"], "summary": res["message"], "details": res}
     finally:
         db.release_lock(f"lock_{job_name}", owner)

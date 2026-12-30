@@ -58,6 +58,29 @@ interface OmegaDao {
     @Query("UPDATE predictions SET actualOutcome = :outcome, settlementStatus = :status WHERE id = :predictionId AND settlementStatus = 'PENDING'")
     suspend fun settlePrediction(predictionId: String, outcome: String, status: String): Int
 
+
+    // Selection Basket — persist full fixture and prediction snapshots.
+    @Query("SELECT * FROM selection_basket ORDER BY selectedAt ASC")
+    fun observeSelectionBasket(): Flow<List<SelectionBasketEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSelectionBasketItem(item: SelectionBasketEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSelectionBasketItems(items: List<SelectionBasketEntity>)
+
+    @Query("DELETE FROM selection_basket WHERE id = :itemId")
+    suspend fun deleteSelectionBasketItem(itemId: String)
+
+    @Query("DELETE FROM selection_basket")
+    suspend fun clearSelectionBasket()
+
+    @androidx.room.Transaction
+    suspend fun replaceSelectionBasket(items: List<SelectionBasketEntity>) {
+        clearSelectionBasket()
+        if (items.isNotEmpty()) upsertSelectionBasketItems(items)
+    }
+
     // Commands
     @Query("SELECT * FROM commands ORDER BY timestamp DESC")
     fun getAllCommands(): Flow<List<CommandEntity>>

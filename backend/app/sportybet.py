@@ -317,6 +317,7 @@ class SportyBetNigeriaClient:
         now_ms_fn: Optional[Callable[[], int]] = None,
         authorized_partner_mode: Optional[bool] = None,
         partner_api_key: Optional[str] = None,
+        direct_api_enabled: Optional[bool] = None,
     ):
         clean_base = (base_url or SPORTYBET_ORIGIN).strip().rstrip("/")
         if not clean_base.startswith("https://"):
@@ -336,16 +337,28 @@ class SportyBetNigeriaClient:
             self.partner_api_key = os.environ.get("SPORTYBET_PARTNER_API_KEY", "").strip()
         else:
             self.partner_api_key = partner_api_key.strip()
+        if direct_api_enabled is None:
+            self.direct_api_enabled = (
+                os.environ.get("SPORTYBET_DIRECT_API_ENABLED", "false").strip().lower() == "true"
+            )
+        else:
+            self.direct_api_enabled = bool(direct_api_enabled)
 
     def _redact(self, text: str) -> str:
         secrets = [self.partner_api_key] if self.partner_api_key else []
         return redact_log_text(text, secrets)
 
     def _require_authorized_access(self) -> None:
+        # The previous OMEGAPLUS application uses SportyBet's public Nigeria
+        # JSON endpoints directly. This explicit switch restores that existing
+        # integration path without claiming partner authorization or bypassing
+        # upstream access controls. WAF/HTTP errors are still surfaced normally.
+        if self.direct_api_enabled:
+            return
         if not self.authorized_partner_mode:
             raise SportyBetError(
-                "SportyBet booking-code generation is disabled: no public authorized SportyBet developer API exists. "
-                "Obtain written partner approval (partners@sportybet.com) and enable SPORTYBET_AUTHORIZED_PARTNER_ENABLED=true.",
+                "SportyBet booking-code generation is disabled. Enable the verified legacy direct integration "
+                "with SPORTYBET_DIRECT_API_ENABLED=true, or configure an authorized partner integration.",
                 status_code="ACCESS_RESTRICTED",
                 http_status=403,
                 waf_blocked=True,
@@ -363,8 +376,10 @@ class SportyBetNigeriaClient:
         timeout = httpx.Timeout(connect=8.0, read=15.0, write=10.0, pool=8.0)
         headers = {
             "Accept": "application/json",
+            "Content-Type": "application/json",
+            "Current-Country": "NG",
             "Accept-Language": "en-NG,en;q=0.9",
-            "User-Agent": "OMEGAPLUS-Hybrid-PartnerClient/2.1",
+            "User-Agent": "OMEGAPLUS-HYBRID/1.0",
         }
         if self.partner_api_key:
             headers["Authorization"] = f"Bearer {self.partner_api_key}"
@@ -452,7 +467,7 @@ class SportyBetNigeriaClient:
 
     async def check_status(self) -> SportyBetStatusResult:
         partner_creds = bool(self.partner_api_key)
-        if self.authorized_partner_mode and not partner_creds:
+        if self.authorized_partner_mode and not self.direct_api_enabled and not partner_creds:
             return SportyBetStatusResult(
                 available=False,
                 http_status=401,
@@ -482,7 +497,7 @@ class SportyBetNigeriaClient:
                     origin=self.base_url,
                     message=f"SportyBet Nigeria returned bizCode={biz}: {data.get('message') or 'Unavailable'}",
                 )
-            if not self.authorized_partner_mode:
+            if not self.authorized_partner_mode and not self.direct_api_enabled:
                 return SportyBetStatusResult(
                     available=False,
                     http_status=resp.status_code,
@@ -493,19 +508,25 @@ class SportyBetNigeriaClient:
                     origin=self.base_url,
                     waf_challenge_detected=True,
                     message=(
-                        "SportyBet has no open public developer API for automated booking-code creation. "
-                        "Booking-code generation remains disabled pending written SportyBet partner authorization."
+                        "SportyBet direct integration is disabled. Enable the existing OMEGAPLUS direct API path "
+                        "or configure authorized partner access."
                     ),
                 )
+            direct_only = self.direct_api_enabled and not self.authorized_partner_mode
             return SportyBetStatusResult(
                 available=True,
                 http_status=resp.status_code,
-                status_code="AVAILABLE",
+                status_code="DIRECT_API_AVAILABLE" if direct_only else "AVAILABLE",
                 admin_status=ADMIN_STATUS_CONNECTED,
-                authorized=True,
+                authorized=self.authorized_partner_mode,
                 partner_credentials_configured=partner_creds,
                 origin=self.base_url,
-                message="Authorized SportyBet Nigeria partner integration connected (non-staking share enabled).",
+                message=(
+                    "Existing OMEGAPLUS SportyBet direct API connection is responding; non-staking booking-code "
+                    "generation is enabled. Upstream WAF or access restrictions will be reported, not bypassed."
+                    if direct_only else
+                    "Authorized SportyBet Nigeria partner integration connected (non-staking share enabled)."
+                ),
             )
         except SportyBetError as exc:
             if exc.status_code in {"AUTH_REQUIRED", "PARTNER_AUTH_REQUIRED"}:

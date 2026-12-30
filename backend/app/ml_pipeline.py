@@ -53,11 +53,18 @@ class ModelArtifact:
     rho_dixon_coles: float
     league_avg_home_goals: float
     league_avg_away_goals: float
+    # Competition-specific goal environment, fitted only on the training split.
+    league_goal_rates: Dict[str, Dict[str, float]]
     team_attack: Dict[str, float]
     team_defense: Dict[str, float]
     team_elo: Dict[str, float]
     test_metrics: EvaluationReport
     status: str  # "Champion", "Challenger", "Archived"
+    # Competition-scoped, venue-specific strengths; empty on legacy artifacts.
+    team_home_attack: Dict[str, float] = field(default_factory=dict)
+    team_away_attack: Dict[str, float] = field(default_factory=dict)
+    team_home_defense: Dict[str, float] = field(default_factory=dict)
+    team_away_defense: Dict[str, float] = field(default_factory=dict)
     extra_engines_available: List[str] = field(default_factory=list)
 
 
@@ -112,23 +119,203 @@ def build_model_catalog_status(trained_families: Optional[set[str]] = None) -> L
     return rows
 
 
-def fit_dixon_coles_rho(train: List[MatchSample], attack: Dict[str, float], defense: Dict[str, float], avg_h: float, avg_a: float) -> float:
-    """Grid-searches rho in [-0.20, 0.05] minimizing log-loss on the training split."""
+def _team_key(league: str, team: str) -> str:
+    return f"{league.strip().casefold()}::{team.strip().casefold()}"
+
+
+MIN_COMPETITION_MATCHES = 30
+LEAGUE_BASELINE_PRIOR_MATCHES = 30.0
+
+
+def fit_league_goal_baselines(train: List[MatchSample]) -> Dict[str, Dict[str, float]]:
+    """Fit competition scoring environments with empirical-Bayes shrinkage."""
+    grouped: Dict[str, Dict[str, List[int]]] = {}
+    for match in train:
+        key = match.league.strip()
+        bucket = grouped.setdefault(key, {"home": [], "away": []})
+        bucket["home"].append(match.home_goals)
+        bucket["away"].append(match.away_goals)
+    global_home = max(sum(m.home_goals for m in train) / max(len(train), 1), 0.5)
+    global_away = max(sum(m.away_goals for m in train) / max(len(train), 1), 0.5)
+    return {
+        league: {
+            "home": round(
+                max((sum(values["home"]) + LEAGUE_BASELINE_PRIOR_MATCHES * global_home) /
+                    (len(values["home"]) + LEAGUE_BASELINE_PRIOR_MATCHES), 0.5), 4
+            ),
+            "away": round(
+                max((sum(values["away"]) + LEAGUE_BASELINE_PRIOR_MATCHES * global_away) /
+                    (len(values["away"]) + LEAGUE_BASELINE_PRIOR_MATCHES), 0.5), 4
+            ),
+            "matches": len(values["home"]),
+        }
+        for league, values in grouped.items()
+        if values["home"] and values["away"]
+    }
+
+
+def _rates_for_match(
+    match: MatchSample,
+    attack: Dict[str, float],
+    defense: Dict[str, float],
+    league_goal_rates: Dict[str, Dict[str, float]],
+    fallback_home: float,
+    fallback_away: float,
+    team_home_attack: Optional[Dict[str, float]] = None,
+    team_away_attack: Optional[Dict[str, float]] = None,
+    team_home_defense: Optional[Dict[str, float]] = None,
+    team_away_defense: Optional[Dict[str, float]] = None,
+) -> Tuple[float, float]:
+    league_key = match.league.strip().casefold()
+    baseline = next(
+        (rates for name, rates in league_goal_rates.items() if name.casefold() == league_key),
+        None,
+    )
+    if baseline is None:
+        raise ValueError(f"No training baseline exists for competition: {match.league}")
+    home_key = _team_key(match.league, match.home_team)
+    away_key = _team_key(match.league, match.away_team)
+    home_xg = max(
+        0.25,
+        baseline["home"]
+        * (team_home_attack or {}).get(home_key, attack.get(home_key, 1.0))
+        * (team_away_defense or {}).get(away_key, defense.get(away_key, 1.0)),
+    )
+    away_xg = max(
+        0.25,
+        baseline["away"]
+        * (team_away_attack or {}).get(away_key, attack.get(away_key, 1.0))
+        * (team_home_defense or {}).get(home_key, defense.get(home_key, 1.0)),
+    )
+    return home_xg, away_xg
+
+
+
+TEAM_FORM_HALF_LIFE_DAYS = 180.0
+TEAM_STRENGTH_PRIOR_MATCHES = 5.0
+TEAM_STRENGTH_ITERATIONS = 12
+
+
+def fit_home_away_team_strengths(
+    train: List[MatchSample],
+    league_goal_rates: Dict[str, Dict[str, float]],
+) -> Tuple[Dict[str, float], Dict[str, float], Dict[str, float], Dict[str, float]]:
+    """Fit venue-specific attack/defence strengths using only the supplied history.
+
+    Each observation is exponentially down-weighted with a 180-day half-life.
+    Alternating opponent-adjusted updates reduce the bias from facing unusually
+    strong or weak opponents. All parameters are isolated by competition.
+    """
+    if not train:
+        return {}, {}, {}, {}
+    latest_epoch = max(match.kickoff_epoch for match in train)
+    grouped: Dict[str, List[MatchSample]] = {}
+    for match in train:
+        grouped.setdefault(match.league.strip().casefold(), []).append(match)
+
+    home_attack: Dict[str, float] = {}
+    away_attack: Dict[str, float] = {}
+    home_defense: Dict[str, float] = {}
+    away_defense: Dict[str, float] = {}
+
+    for league_key, matches in grouped.items():
+        baseline = next(
+            (rates for name, rates in league_goal_rates.items() if name.casefold() == league_key),
+            None,
+        )
+        if baseline is None:
+            continue
+        home_matches_by_team: Dict[str, List[Tuple[MatchSample, float, str]]] = {}
+        away_matches_by_team: Dict[str, List[Tuple[MatchSample, float, str]]] = {}
+        for match in matches:
+            age_days = max(0.0, (latest_epoch - match.kickoff_epoch) / 86400.0)
+            weight = math.exp(-math.log(2.0) * age_days / TEAM_FORM_HALF_LIFE_DAYS)
+            home_key = _team_key(match.league, match.home_team)
+            away_key = _team_key(match.league, match.away_team)
+            home_matches_by_team.setdefault(home_key, []).append((match, weight, away_key))
+            away_matches_by_team.setdefault(away_key, []).append((match, weight, home_key))
+
+        home_teams = set(home_matches_by_team)
+        away_teams = set(away_matches_by_team)
+        ha = {team: 1.0 for team in home_teams}
+        aa = {team: 1.0 for team in away_teams}
+        hd = {team: 1.0 for team in home_teams}
+        ad = {team: 1.0 for team in away_teams}
+
+        def shrunk_ratio(observations: List[Tuple[float, float]]) -> float:
+            total_weight = sum(weight for _, weight in observations)
+            if total_weight <= 0.0:
+                return 1.0
+            estimate = (
+                sum(value * weight for value, weight in observations)
+                + TEAM_STRENGTH_PRIOR_MATCHES
+            ) / (total_weight + TEAM_STRENGTH_PRIOR_MATCHES)
+            return min(2.5, max(0.35, estimate))
+
+        for _ in range(TEAM_STRENGTH_ITERATIONS):
+            for team, team_matches in home_matches_by_team.items():
+                obs = [
+                    (match.home_goals / max(0.25, baseline["home"] * ad[opponent]), weight)
+                    for match, weight, opponent in team_matches
+                ]
+                ha[team] = shrunk_ratio(obs)
+            for team, team_matches in away_matches_by_team.items():
+                obs = [
+                    (match.home_goals / max(0.25, baseline["home"] * ha[opponent]), weight)
+                    for match, weight, opponent in team_matches
+                ]
+                ad[team] = shrunk_ratio(obs)
+            for team, team_matches in away_matches_by_team.items():
+                obs = [
+                    (match.away_goals / max(0.25, baseline["away"] * hd[opponent]), weight)
+                    for match, weight, opponent in team_matches
+                ]
+                aa[team] = shrunk_ratio(obs)
+            for team, team_matches in home_matches_by_team.items():
+                obs = [
+                    (match.away_goals / max(0.25, baseline["away"] * aa[opponent]), weight)
+                    for match, weight, opponent in team_matches
+                ]
+                hd[team] = shrunk_ratio(obs)
+
+        home_attack.update(ha)
+        away_attack.update(aa)
+        home_defense.update(hd)
+        away_defense.update(ad)
+
+    return home_attack, away_attack, home_defense, away_defense
+
+
+def fit_dixon_coles_rho(
+    train: List[MatchSample],
+    attack: Dict[str, float],
+    defense: Dict[str, float],
+    avg_h: float,
+    avg_a: float,
+    league_goal_rates: Optional[Dict[str, Dict[str, float]]] = None,
+    team_home_attack: Optional[Dict[str, float]] = None,
+    team_away_attack: Optional[Dict[str, float]] = None,
+    team_home_defense: Optional[Dict[str, float]] = None,
+    team_away_defense: Optional[Dict[str, float]] = None,
+) -> float:
+    """Grid-search rho using three-class 1X2 log loss on the training split."""
     if len(train) < 10:
         return -0.11
+    league_goal_rates = league_goal_rates or fit_league_goal_baselines(train)
     best_rho = -0.11
     best_ll = float("inf")
     for step in range(-20, 6):
         rho = round(step * 0.01, 2)
-        probs: List[float] = []
-        outs: List[int] = []
+        probability_rows: List[Tuple[float, float, float]] = []
+        outcomes: List[int] = []
         for m in train:
-            hx = max(0.25, avg_h * attack.get(m.home_team, 1.0) * defense.get(m.away_team, 1.0))
-            ax = max(0.25, avg_a * attack.get(m.away_team, 1.0) * defense.get(m.home_team, 1.0))
-            ph, _, _ = predict_1x2_probs(hx, ax, rho=rho)
-            probs.append(ph)
-            outs.append(1 if m.home_goals > m.away_goals else 0)
-        ll = compute_log_loss(probs, outs)
+            hx, ax = _rates_for_match(
+                m, attack, defense, league_goal_rates, avg_h, avg_a,
+                team_home_attack, team_away_attack, team_home_defense, team_away_defense,
+            )
+            probability_rows.append(predict_1x2_probs(hx, ax, rho=rho))
+            outcomes.append(0 if m.home_goals > m.away_goals else (1 if m.home_goals == m.away_goals else 2))
+        ll = evaluate_multiclass_probabilities(probability_rows, outcomes).log_loss
         if ll < best_ll:
             best_ll = ll
             best_rho = rho
@@ -137,21 +324,25 @@ def fit_dixon_coles_rho(train: List[MatchSample], attack: Dict[str, float], defe
 
 def walk_forward_evaluate(samples: List[MatchSample], folds: int = 3) -> dict:
     """Expanding-window walk-forward evaluation ensuring zero temporal leakage."""
-    ordered = sorted(samples, key=lambda m: m.kickoff_epoch)
-    n = len(ordered)
-    if n < 30 or folds < 2:
+    groups = _chronological_epoch_groups(samples)
+    if len(samples) < 30 or len(groups) < folds + 1 or folds < 2:
         return {"folds_executed": 0, "mean_brier": None, "mean_log_loss": None, "mean_ece": None}
-    chunk = n // (folds + 1)
+    chunk = len(groups) // (folds + 1)
     briers: List[float] = []
     losses: List[float] = []
     eces: List[float] = []
     for k in range(1, folds + 1):
-        tr = ordered[: k * chunk]
-        te = ordered[k * chunk : (k + 1) * chunk]
+        tr = [match for group in groups[: k * chunk] for match in group]
+        te = [match for group in groups[k * chunk : (k + 1) * chunk] for match in group]
         if not tr or not te:
             continue
         elo, att, dfn, avg_h, avg_a = fit_elo_and_poisson(tr)
-        rho = fit_dixon_coles_rho(tr, att, dfn, avg_h, avg_a)
+        league_rates = fit_league_goal_baselines(tr)
+        home_att, away_att, home_def, away_def = fit_home_away_team_strengths(tr, league_rates)
+        rho = fit_dixon_coles_rho(
+            tr, att, dfn, avg_h, avg_a, league_rates,
+            home_att, away_att, home_def, away_def,
+        )
         art = ModelArtifact(
             version_id=f"wf-{k}",
             model_name="WalkForward-DC",
@@ -164,6 +355,11 @@ def walk_forward_evaluate(samples: List[MatchSample], folds: int = 3) -> dict:
             rho_dixon_coles=rho,
             league_avg_home_goals=avg_h,
             league_avg_away_goals=avg_a,
+            league_goal_rates=league_rates,
+            team_home_attack=home_att,
+            team_away_attack=away_att,
+            team_home_defense=home_def,
+            team_away_defense=away_def,
             team_attack=att,
             team_defense=dfn,
             team_elo=elo,
@@ -171,6 +367,10 @@ def walk_forward_evaluate(samples: List[MatchSample], folds: int = 3) -> dict:
             status="Evaluation",
         )
         rep = evaluate_artifact(art, te)
+        # A fold with too little competition-supported holdout evidence is
+        # not counted as an executed validation fold.
+        if rep.sample_size < MIN_COMPETITION_MATCHES:
+            continue
         briers.append(rep.brier_score)
         losses.append(rep.log_loss)
         eces.append(rep.ece)
@@ -191,27 +391,57 @@ def compute_roi_pct(payout_units: List[Optional[float]]) -> Optional[float]:
     return round((sum(valid) / len(valid)) * 100.0, 2)
 
 
+def _chronological_epoch_groups(samples: List[MatchSample]) -> List[List[MatchSample]]:
+    """Keep matches sharing a kickoff instant in one indivisible time group."""
+    ordered = sorted(samples, key=lambda match: (match.kickoff_epoch, match.match_id))
+    groups: List[List[MatchSample]] = []
+    for match in ordered:
+        if not groups or groups[-1][0].kickoff_epoch != match.kickoff_epoch:
+            groups.append([match])
+        else:
+            groups[-1].append(match)
+    return groups
+
+
+def _nearest_group_boundary(
+    groups: List[List[MatchSample]], target_count: float, minimum: int, maximum: int
+) -> int:
+    cumulative = []
+    total = 0
+    for group in groups:
+        total += len(group)
+        cumulative.append(total)
+    return min(
+        range(minimum, maximum + 1),
+        key=lambda boundary: abs(cumulative[boundary - 1] - target_count),
+    )
+
+
 def split_chronologically(
     samples: List[MatchSample], train_ratio: float = 0.70, val_ratio: float = 0.15
 ) -> Tuple[List[MatchSample], List[MatchSample], List[MatchSample]]:
-    ordered = sorted(samples, key=lambda m: m.kickoff_epoch)
-    n = len(ordered)
-    train_end = int(n * train_ratio)
-    val_end = int(n * (train_ratio + val_ratio))
-    return ordered[:train_end], ordered[train_end:val_end], ordered[val_end:]
+    """Split by kickoff groups so simultaneous fixtures cannot cross partitions."""
+    groups = _chronological_epoch_groups(samples)
+    if len(groups) < 3:
+        return [match for group in groups for match in group], [], []
+    train_end = _nearest_group_boundary(groups, len(samples) * train_ratio, 1, len(groups) - 2)
+    val_end = _nearest_group_boundary(
+        groups, len(samples) * (train_ratio + val_ratio), train_end + 1, len(groups) - 1
+    )
+    flatten = lambda selected: [match for group in selected for match in group]
+    return flatten(groups[:train_end]), flatten(groups[train_end:val_end]), flatten(groups[val_end:])
 
 
 def has_temporal_leakage(
     train: List[MatchSample], val: List[MatchSample], test: List[MatchSample]
 ) -> bool:
-    if train and val and max(m.kickoff_epoch for m in train) > min(m.kickoff_epoch for m in val):
+    if train and val and max(m.kickoff_epoch for m in train) >= min(m.kickoff_epoch for m in val):
         return True
-    if val and test and max(m.kickoff_epoch for m in val) > min(m.kickoff_epoch for m in test):
+    if val and test and max(m.kickoff_epoch for m in val) >= min(m.kickoff_epoch for m in test):
         return True
-    if train and test and max(m.kickoff_epoch for m in train) > min(m.kickoff_epoch for m in test):
+    if train and test and max(m.kickoff_epoch for m in train) >= min(m.kickoff_epoch for m in test):
         return True
     return False
-
 
 def poisson_pmf(k: int, lam: float) -> float:
     if lam <= 0.0:
@@ -317,53 +547,200 @@ def fit_elo_and_poisson(
         elo[m.home_team] = round(rh + delta, 2)
         elo[m.away_team] = round(ra - delta, 2)
 
-    league_mean = (avg_home + avg_away) / 2.0
-    # Empirical Bayes shrinkage toward league mean prevents small-sample overfitting
+    # Team form is normalized inside its own competition. A club appearing in
+    # multiple competitions must not inherit strength from a different league.
+    league_means = {
+        league.casefold(): (rates["home"] + rates["away"]) / 2.0
+        for league, rates in fit_league_goal_baselines(train).items()
+    }
     prior_weight = 5.0
+    attack_values: Dict[str, List[float]] = {}
+    defense_values: Dict[str, List[float]] = {}
+    for match in train:
+        key_home = _team_key(match.league, match.home_team)
+        key_away = _team_key(match.league, match.away_team)
+        attack_values.setdefault(key_home, []).append(match.home_goals)
+        defense_values.setdefault(key_home, []).append(match.away_goals)
+        attack_values.setdefault(key_away, []).append(match.away_goals)
+        defense_values.setdefault(key_away, []).append(match.home_goals)
     attack = {
-        team: round(((sum(vals) + prior_weight * league_mean) / (len(vals) + prior_weight)) / league_mean, 4)
-        for team, vals in scored.items()
+        key: round(
+            ((sum(values) + prior_weight * league_means[key.split("::", 1)[0]]) /
+             (len(values) + prior_weight)) /
+            league_means[key.split("::", 1)[0]],
+            4,
+        )
+        for key, values in attack_values.items()
+        if key.split("::", 1)[0] in league_means
     }
     defense = {
-        team: round(((sum(vals) + prior_weight * league_mean) / (len(vals) + prior_weight)) / league_mean, 4)
-        for team, vals in conceded.items()
+        key: round(
+            ((sum(values) + prior_weight * league_means[key.split("::", 1)[0]]) /
+             (len(values) + prior_weight)) /
+            league_means[key.split("::", 1)[0]],
+            4,
+        )
+        for key, values in defense_values.items()
+        if key.split("::", 1)[0] in league_means
     }
     return elo, attack, defense, round(avg_home, 4), round(avg_away, 4)
 
 
-def evaluate_artifact(artifact: ModelArtifact, samples: List[MatchSample]) -> EvaluationReport:
-    if not samples:
+def evaluate_multiclass_probabilities(
+    probability_rows: List[Tuple[float, float, float]],
+    outcomes: List[int],
+) -> EvaluationReport:
+    """Score 1X2 predictions as three mutually exclusive outcomes.
+
+    Brier is normalized by two so its range remains [0, 1]. ECE is top-label
+    calibration error. Outcome indexes are 0=home, 1=draw, 2=away.
+    """
+    if len(probability_rows) != len(outcomes):
+        raise ValueError("probability_rows and outcomes must have equal lengths")
+    if not probability_rows:
         return EvaluationReport(0, 0.0, 0.0, 0.0, 0.0)
-    probs: List[float] = []
-    outcomes: List[int] = []
+
+    brier_total = 0.0
+    loss_total = 0.0
     correct = 0
-    for m in samples:
-        h_att = artifact.team_attack.get(m.home_team, 1.0)
-        h_def = artifact.team_defense.get(m.home_team, 1.0)
-        a_att = artifact.team_attack.get(m.away_team, 1.0)
-        a_def = artifact.team_defense.get(m.away_team, 1.0)
-        h_xg = max(0.25, artifact.league_avg_home_goals * h_att * a_def)
-        a_xg = max(0.25, artifact.league_avg_away_goals * a_att * h_def)
-        p_home, _, _ = predict_1x2_probs(h_xg, a_xg, rho=artifact.rho_dixon_coles)
-        outcome = 1 if m.home_goals > m.away_goals else 0
-        probs.append(p_home)
-        outcomes.append(outcome)
-        if (p_home >= 0.5) == (outcome == 1):
-            correct += 1
+    calibration_bins: List[List[Tuple[float, float]]] = [[] for _ in range(10)]
+    for index, (row, outcome) in enumerate(zip(probability_rows, outcomes)):
+        if outcome not in (0, 1, 2):
+            raise ValueError(f"outcomes[{index}] must be 0 (home), 1 (draw), or 2 (away)")
+        if len(row) != 3 or any(not math.isfinite(float(p)) or float(p) < 0.0 or float(p) > 1.0 for p in row):
+            raise ValueError(f"probability_rows[{index}] must contain three finite probabilities in [0, 1]")
+        if not math.isclose(sum(row), 1.0, rel_tol=1e-6, abs_tol=1e-6):
+            raise ValueError(f"probability_rows[{index}] must sum to one")
+        predicted = max(range(3), key=lambda item: row[item])
+        confidence = float(row[predicted])
+        is_correct = float(predicted == outcome)
+        target = [0.0, 0.0, 0.0]
+        target[outcome] = 1.0
+        brier_total += sum((float(row[i]) - target[i]) ** 2 for i in range(3)) / 2.0
+        loss_total += -math.log(max(float(row[outcome]), 1e-12))
+        correct += int(is_correct)
+        calibration_bins[min(int(confidence * 10), 9)].append((confidence, is_correct))
+
+    ece = 0.0
+    total = len(probability_rows)
+    for bucket in calibration_bins:
+        if bucket:
+            mean_confidence = sum(item[0] for item in bucket) / len(bucket)
+            mean_accuracy = sum(item[1] for item in bucket) / len(bucket)
+            ece += (len(bucket) / total) * abs(mean_confidence - mean_accuracy)
 
     return EvaluationReport(
-        sample_size=len(samples),
-        brier_score=compute_brier(probs, outcomes),
-        log_loss=compute_log_loss(probs, outcomes),
-        accuracy=round((correct / len(samples)) * 100.0, 2),
-        ece=compute_ece(probs, outcomes),
+        sample_size=total,
+        brier_score=round(brier_total / total, 4),
+        log_loss=round(loss_total / total, 4),
+        accuracy=round((correct / total) * 100.0, 2),
+        ece=round(ece, 4),
     )
 
 
-def should_promote(champion: Optional[EvaluationReport], challenger: EvaluationReport, min_samples: int = 10) -> bool:
-    if challenger.sample_size < min_samples:
+def evaluate_artifact(artifact: ModelArtifact, samples: List[MatchSample]) -> EvaluationReport:
+    if artifact.league_goal_rates:
+        samples = [
+            match for match in samples
+            if any(
+                name.casefold() == match.league.strip().casefold()
+                and rates.get("matches", 0) >= MIN_COMPETITION_MATCHES
+                for name, rates in artifact.league_goal_rates.items()
+            )
+        ]
+    if not samples:
+        return EvaluationReport(0, 0.0, 0.0, 0.0, 0.0)
+    probability_rows: List[Tuple[float, float, float]] = []
+    outcomes: List[int] = []
+    for m in samples:
+        if artifact.league_goal_rates:
+            h_xg, a_xg = _rates_for_match(
+                m, artifact.team_attack, artifact.team_defense,
+                artifact.league_goal_rates,
+                artifact.league_avg_home_goals, artifact.league_avg_away_goals,
+                artifact.team_home_attack, artifact.team_away_attack,
+                artifact.team_home_defense, artifact.team_away_defense,
+            )
+        else:
+            # Backward compatibility for registry artifacts created before
+            # competition-specific baselines were introduced.
+            h_att = artifact.team_attack.get(m.home_team, 1.0)
+            h_def = artifact.team_defense.get(m.home_team, 1.0)
+            a_att = artifact.team_attack.get(m.away_team, 1.0)
+            a_def = artifact.team_defense.get(m.away_team, 1.0)
+            h_xg = max(0.25, artifact.league_avg_home_goals * h_att * a_def)
+            a_xg = max(0.25, artifact.league_avg_away_goals * a_att * h_def)
+        probabilities = predict_1x2_probs(h_xg, a_xg, rho=artifact.rho_dixon_coles)
+        outcome = 0 if m.home_goals > m.away_goals else (1 if m.home_goals == m.away_goals else 2)
+        probability_rows.append(probabilities)
+        outcomes.append(outcome)
+
+    return evaluate_multiclass_probabilities(probability_rows, outcomes)
+
+
+
+def predict_expected_goals(
+    artifact: ModelArtifact,
+    competition: str,
+    home_team: str,
+    away_team: str,
+) -> Tuple[float, float]:
+    """Return competition-scoped goal rates; reject unsupported competitions."""
+    if not artifact.league_goal_rates:
+        # Compatibility only for pre-upgrade registry artifacts.
+        home_xg = artifact.league_avg_home_goals * artifact.team_attack.get(home_team, 1.0) * artifact.team_defense.get(away_team, 1.0)
+        away_xg = artifact.league_avg_away_goals * artifact.team_attack.get(away_team, 1.0) * artifact.team_defense.get(home_team, 1.0)
+        return max(0.25, home_xg), max(0.25, away_xg)
+
+    league_key = competition.strip().casefold()
+    baseline = next(
+        (rates for name, rates in artifact.league_goal_rates.items() if name.casefold() == league_key),
+        None,
+    )
+    if baseline is None:
+        raise ValueError(f"No trained goal baseline exists for competition: {competition}")
+    if baseline.get("matches", 0) < MIN_COMPETITION_MATCHES:
+        raise ValueError(
+            f"Competition {competition} has only {baseline.get('matches', 0)} eligible training matches; "
+            f"{MIN_COMPETITION_MATCHES} are required."
+        )
+    home_key = _team_key(competition, home_team)
+    away_key = _team_key(competition, away_team)
+    home_xg = (
+        baseline["home"]
+        * artifact.team_home_attack.get(home_key, artifact.team_attack.get(home_key, 1.0))
+        * artifact.team_away_defense.get(away_key, artifact.team_defense.get(away_key, 1.0))
+    )
+    away_xg = (
+        baseline["away"]
+        * artifact.team_away_attack.get(away_key, artifact.team_attack.get(away_key, 1.0))
+        * artifact.team_home_defense.get(home_key, artifact.team_defense.get(home_key, 1.0))
+    )
+    return max(0.25, home_xg), max(0.25, away_xg)
+
+
+UNIFORM_1X2_BRIER = 1.0 / 3.0
+UNIFORM_1X2_LOG_LOSS = math.log(3.0)
+MAX_PROMOTION_ECE = 0.20
+
+
+def _beats_uniform_1x2_baseline(report: EvaluationReport) -> bool:
+    """Require holdout skill beyond the non-informative uniform 1X2 forecast."""
+    return (
+        report.sample_size >= 100
+        and report.brier_score < UNIFORM_1X2_BRIER
+        and report.log_loss < UNIFORM_1X2_LOG_LOSS
+        and report.ece <= MAX_PROMOTION_ECE
+    )
+
+
+def should_promote(champion: Optional[EvaluationReport], challenger: EvaluationReport, min_samples: int = 100) -> bool:
+    """Require unseen holdout skill beyond uniform and, when present, the incumbent."""
+    if challenger.sample_size < min_samples or not _beats_uniform_1x2_baseline(challenger):
         return False
     if champion is None or champion.sample_size == 0:
+        return True
+    if not _beats_uniform_1x2_baseline(champion):
         return True
     return (champion.brier_score - challenger.brier_score) >= 0.005 and challenger.log_loss <= champion.log_loss
 
@@ -444,25 +821,47 @@ class ModelRegistry:
         if not path.exists():
             return None
         raw = json.loads(path.read_text(encoding="utf-8"))
+        # Older registry artifacts predate competition-specific goal baselines.
+        raw.setdefault("league_goal_rates", {})
+        raw.setdefault("team_home_attack", {})
+        raw.setdefault("team_away_attack", {})
+        raw.setdefault("team_home_defense", {})
+        raw.setdefault("team_away_defense", {})
         raw["test_metrics"] = EvaluationReport(**raw["test_metrics"])
         return ModelArtifact(**raw)
 
     def train_and_register(
         self,
         samples: List[MatchSample],
-        model_name: str = "Omega-Hybrid-Elo-DC",
+        model_name: str = "Omega-Poisson-DixonColes",
         rho: float = -0.11,
+        walk_forward_folds: int = 0,
+        walk_forward_report: Optional[dict] = None,
     ) -> ModelArtifact:
         train, val, test = split_chronologically(samples)
+        if not train or not val or not test:
+            raise ValueError(
+                "Training requires at least three distinct kickoff-time groups so train, validation, and test partitions are independent."
+            )
         if has_temporal_leakage(train, val, test):
             raise ValueError("Temporal leakage detected in chronological split.")
 
         elo, att, dfn, avg_h, avg_a = fit_elo_and_poisson(train)
+        league_rates = fit_league_goal_baselines(train)
+        home_att, away_att, home_def, away_def = fit_home_away_team_strengths(train, league_rates)
+        # rho is a fitted model parameter. It must be estimated from the
+        # chronological training partition only, never from validation/test
+        # outcomes. Recompute it here instead of trusting a caller-provided
+        # value that may have been fitted on the full dataset.
+        rho = fit_dixon_coles_rho(
+            train, att, dfn, avg_h, avg_a, league_rates,
+            home_att, away_att, home_def, away_def,
+        )
         version_id = f"m-{int(time.time() * 1000)}"
         draft = ModelArtifact(
             version_id=version_id,
             model_name=model_name,
-            family="Hybrid-Elo-DixonColes",
+            family="Poisson-DixonColes",
             trained_at_epoch=int(time.time()),
             train_size=len(train),
             val_size=len(val),
@@ -471,6 +870,11 @@ class ModelRegistry:
             rho_dixon_coles=rho,
             league_avg_home_goals=avg_h,
             league_avg_away_goals=avg_a,
+            league_goal_rates=league_rates,
+            team_home_attack=home_att,
+            team_away_attack=away_att,
+            team_home_defense=home_def,
+            team_away_defense=away_def,
             team_attack=att,
             team_defense=dfn,
             team_elo=elo,
@@ -481,7 +885,30 @@ class ModelRegistry:
         draft.test_metrics = evaluate_artifact(draft, test)
 
         champion = self.get_champion()
-        promoted = should_promote(champion.test_metrics if champion else None, draft.test_metrics)
+        # Compare challenger and incumbent on the exact same current holdout.
+        # Comparing stored test scores from different dataset versions/time
+        # windows is not an apples-to-apples model-selection test.
+        champion_holdout_metrics = (
+            evaluate_artifact(champion, test) if champion is not None else None
+        )
+        # A holdout score alone is insufficient: require all configured
+        # expanding-window folds as an independent temporal robustness gate.
+        wf_brier = (walk_forward_report or {}).get("mean_brier")
+        wf_log_loss = (walk_forward_report or {}).get("mean_log_loss")
+        wf_ece = (walk_forward_report or {}).get("mean_ece")
+        walk_forward_quality_passed = (
+            walk_forward_folds >= 3
+            and wf_brier is not None
+            and wf_log_loss is not None
+            and wf_ece is not None
+            and wf_brier < UNIFORM_1X2_BRIER
+            and wf_log_loss < UNIFORM_1X2_LOG_LOSS
+            and wf_ece <= MAX_PROMOTION_ECE
+        )
+        promoted = (
+            walk_forward_quality_passed
+            and should_promote(champion_holdout_metrics, draft.test_metrics)
+        )
         draft.status = "Champion" if promoted else "Challenger"
 
         (self.registry_dir / f"{version_id}.json").write_text(

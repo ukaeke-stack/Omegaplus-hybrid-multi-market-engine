@@ -61,7 +61,7 @@ import java.util.Date
 import java.util.Locale
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [35])
 class OmegaFunctionalVerificationTest {
 
     @get:Rule

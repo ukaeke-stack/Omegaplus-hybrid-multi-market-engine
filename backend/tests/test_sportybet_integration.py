@@ -139,6 +139,7 @@ def _make_mock_sportybet_client(
     now_ms: int = 1_767_000_000_000,
     authorized_partner_mode: bool = True,
     partner_api_key: str = "mock-partner-key",
+    direct_api_enabled: bool = False,
 ) -> SportyBetNigeriaClient:
     transport = httpx.MockTransport(handler)
     return SportyBetNigeriaClient(
@@ -148,6 +149,7 @@ def _make_mock_sportybet_client(
         now_ms_fn=lambda: now_ms,
         authorized_partner_mode=authorized_partner_mode,
         partner_api_key=partner_api_key,
+        direct_api_enabled=direct_api_enabled,
     )
 
 
@@ -491,6 +493,71 @@ def test_mocked_share_unavailable_outcomes_bizcode_waf_and_timeout_no_retry():
         assert r4.status_code == 422
     finally:
         backend_main.sportybet_client = orig
+
+
+
+def test_existing_direct_sportybet_integration_allows_live_non_staking_booking_without_partner_key():
+    """The previous OMEGAPLUS app's direct SportyBet path is opt-in and does not fake partner authorization."""
+    share_post_calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/ng/factsCenter/popularAndSportList":
+            return httpx.Response(200, json={"bizCode": 10000, "data": {"sportList": [{"id": "sr:sport:1"}]}})
+        if request.url.path == "/api/ng/factsCenter/pcUpcomingEvents":
+            return httpx.Response(200, json={"bizCode": 10000, "data": {"tournaments": [{"events": _sample_events()}]}})
+        if request.url.path == "/api/ng/orders/share" and request.method == "POST":
+            share_post_calls.append(request.read())
+            return httpx.Response(
+                200,
+                json={
+                    "bizCode": 10000,
+                    "data": {
+                        "shareCode": "DIRECT9K",
+                        "shareURL": "https://www.sportybet.com/ng/sport/football/?shareCode=DIRECT9K",
+                        "deadline": 4_102_444_800_000,
+                        "outcomes": [{"eventId": "sr:match:500001", "marketId": "1", "outcomeId": "1"}],
+                        "unavailableOutcomes": [],
+                    },
+                },
+            )
+        return httpx.Response(404, json={})
+
+    original = backend_main.sportybet_client
+    backend_main.sportybet_client = _make_mock_sportybet_client(
+        handler,
+        authorized_partner_mode=False,
+        partner_api_key="",
+        direct_api_enabled=True,
+    )
+    client = TestClient(backend_main.app)
+    try:
+        status = client.get("/api/v1/sportybet/status", headers=AUTH_HEADERS)
+        assert status.status_code == 200
+        assert status.json()["available"] is True
+        assert status.json()["authorized"] is False
+        assert status.json()["status_code"] == "DIRECT_API_AVAILABLE"
+
+        response = client.post(
+            "/api/v1/sportybet/booking-code",
+            json={
+                "selections": [
+                    {
+                        "fixture_id": "fx-101",
+                        "home_team": "Arsenal",
+                        "away_team": "Manchester City",
+                        "market_name": "1X2",
+                        "selection": "Home Win",
+                    }
+                ],
+                "idempotency_key": "direct-mode-test",
+            },
+            headers=AUTH_HEADERS,
+        )
+        assert response.status_code == 200
+        assert response.json()["share_code"] == "DIRECT9K"
+        assert len(share_post_calls) == 1
+    finally:
+        backend_main.sportybet_client = original
 
 
 def test_unauthorized_default_blocks_booking_and_reports_access_restricted():
