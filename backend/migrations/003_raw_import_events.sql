@@ -36,4 +36,5 @@ SELECT
     payload_json, sha256_hash, retrieved_timestamp, source_observation_timestamp,
     NULL, validation_status, validation_errors, FALSE
 FROM raw_imports
+WHERE TRUE
 ON CONFLICT (source_provider, source_record_id, sha256_hash) DO NOTHING;
