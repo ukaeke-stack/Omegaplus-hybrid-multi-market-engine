@@ -1279,68 +1279,40 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
     fun triggerModelRetraining(modelId: String) {
         viewModelScope.launch {
             val now = nowStr()
-            val settled = withContext(Dispatchers.IO) {
-                _historicalPredictions.value.filter {
-                    it.settlementStatus == "SETTLED_WON" || it.settlementStatus == "SETTLED_LOST"
-                }
-            }
             val eligibleHist = withContext(Dispatchers.IO) {
                 dao.getHistoricalCountByStatus(FootballDataCsvParser.STATUS_TRAINING_ELIGIBLE)
             }
 
-            if (settled.size < 10) {
-                val note = "Need ≥10 settled predictions for on-device evaluation (found ${settled.size}; training-eligible historical rows: $eligibleHist)."
-                dao.upsertTrainingJob(
-                    TrainingJobEntity("job-${System.currentTimeMillis()}", modelId, "Insufficient Data", now, now, sampleCount = settled.size, notes = note)
-                )
-                dao.insertAuditLog(
-                    AuditLogEntity("eval-skip-${System.currentTimeMillis()}", now, "Model Evaluation", note, "model_evaluator", "Insufficient Data")
-                )
-                _uiState.update { it.copy(adminStatusMessage = note) }
-                return@launch
+            // Never manufacture feature values, match dates, or outcomes from settled
+            // predictions. A prediction vault is not a chronological training dataset.
+            val note = if (eligibleHist == 0) {
+                "Training blocked: 0 historically eligible records. The imported WFD snapshot lacks evidenced kickoff and result-publication timestamps. No synthetic samples or evaluation metrics were generated."
+            } else {
+                "Training blocked: $eligibleHist eligible historical records are reported, but the on-device training/evaluation pipeline has not yet demonstrated a provenance-preserving chronological feature/label split. No synthetic samples or evaluation metrics were generated."
             }
-
-            val records = settled.mapIndexed { idx, p ->
-                HistoricalMatchRecord(
-                    matchId = p.fixtureId,
-                    dateEpoch = idx.toLong(),
-                    homeXg = 1.4,
-                    awayXg = 1.1,
-                    actualHomeGoals = if (p.settlementStatus == "SETTLED_WON") 2 else 0,
-                    actualAwayGoals = 1,
-                    predictedHomeWinProb = p.probability,
-                    predictedOver25Prob = p.probability
-                )
-            }
-            val split = OmegaModelPipeline.splitChronologically(records)
-            val metrics = OmegaModelPipeline.evaluateModelOnTestSplit(split.testSet)
-            val summary = "On-device evaluation completed for $modelId (n=${metrics.sampleSize}, Brier=${metrics.brierScore}, LogLoss=${metrics.logLoss}, ECE=${metrics.ece})."
 
             dao.upsertTrainingJob(
-                TrainingJobEntity("job-${System.currentTimeMillis()}", modelId, "Evaluated (On-Device)", now, now, sampleCount = metrics.sampleSize, brierScore = metrics.brierScore, logLoss = metrics.logLoss, notes = summary)
-            )
-            dao.upsertModelVersions(
-                listOf(
-                    ModelVersionEntity(
-                        id = "$modelId-${System.currentTimeMillis()}",
-                        name = modelId,
-                        family = "On-Device Evaluation",
-                        version = OmegaPredictionEngine.MODEL_VERSION,
-                        marketsSupported = "1X2, DC, DNB, O/U, BTTS, CS, AH, EH",
-                        logLoss = metrics.logLoss,
-                        brierScore = metrics.brierScore,
-                        accuracy = metrics.winRate,
-                        calibrationError = metrics.ece,
-                        datasetSize = settled.size,
-                        eligibleTrainingRecords = eligibleHist,
-                        status = "Evaluated",
-                        trainedAt = now,
-                        source = "Local Settled Vault",
-                        isChampion = false
-                    )
+                TrainingJobEntity(
+                    "job-${System.currentTimeMillis()}",
+                    modelId,
+                    "Blocked — Temporal Data Validation",
+                    now,
+                    now,
+                    sampleCount = eligibleHist,
+                    notes = note
                 )
             )
-            _uiState.update { it.copy(adminStatusMessage = summary) }
+            dao.insertAuditLog(
+                AuditLogEntity(
+                    "training-blocked-${System.currentTimeMillis()}",
+                    now,
+                    "Model Training",
+                    note,
+                    "model_evaluator",
+                    "Blocked"
+                )
+            )
+            _uiState.update { it.copy(adminStatusMessage = note) }
         }
     }
 
