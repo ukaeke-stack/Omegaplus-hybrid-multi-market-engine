@@ -56,6 +56,10 @@ fun HistoryVaultScreen(
             Text("Immutable, append-only ledger of published predictions, model provenance, and verified settlement outcomes.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.outline)
         }
 
+        item {
+            Text("Historical Records (${filteredRecords.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        }
+
         // Search Bar
         item {
             OutlinedTextField(
@@ -80,10 +84,6 @@ fun HistoryVaultScreen(
                     )
                 }
             }
-        }
-
-        item {
-            Text("Historical Records (${filteredRecords.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         }
 
         if (filteredRecords.isEmpty()) {
