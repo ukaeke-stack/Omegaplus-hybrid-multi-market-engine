@@ -390,5 +390,56 @@ class TestFastApiIntegration(unittest.TestCase):
             self.assertNotIn(secret_key, audit_resp.text)
 
 
+    def test_typed_fixture_adapter_preserves_parser_envelope_and_ingests_canonical_record(self):
+        main_mod.vault.save_credential("af_fixture_ingestion_test_key_123456")
+        provider_fixture = {
+            "fixture": {
+                "id": 778899,
+                "date": "2027-01-15T17:30:00+00:00",
+                "status": {"short": "NS"},
+                "venue": {"name": "Test Ground"},
+            },
+            "league": {"id": 39, "name": "Premier League", "season": 2026, "country": "England"},
+            "teams": {
+                "home": {"id": 10, "name": "Home United"},
+                "away": {"id": 20, "name": "Away City"},
+            },
+            "goals": {"home": None, "away": None},
+            "score": {"halftime": {"home": None, "away": None}},
+        }
+        _FakeAsyncClient.next_response = httpx.Response(
+            200,
+            headers={"x-ratelimit-requests-remaining": "90", "x-ratelimit-requests-limit": "100"},
+            json={
+                "get": "fixtures",
+                "parameters": {"league": "39", "season": "2026"},
+                "errors": [],
+                "results": 1,
+                "paging": {"current": 1, "total": 1},
+                "response": [provider_fixture],
+            },
+        )
+
+        with patch.object(main_mod.httpx, "AsyncClient", _FakeAsyncClient):
+            response = self.client.get(
+                "/api/v1/providers/api-football/fixtures?league=39&season=2026",
+                headers=self.https_headers,
+            )
+
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        # Android's existing parser consumes the standard API-Football response envelope.
+        self.assertEqual(body["response"], [provider_fixture])
+        self.assertEqual(body["paging"], {"current": 1, "total": 1})
+        self.assertEqual(body["count"], 1)
+        self.assertEqual(body["ingestion_report"]["canonical_validated"], 1)
+        canonical = main_mod.db.fetch_one(
+            "SELECT id, provider_match_id, home_team, away_team FROM canonical_matches WHERE provider = ? AND provider_match_id = ?",
+            ("API-Football v3", "778899"),
+        )
+        self.assertIsNotNone(canonical)
+        self.assertEqual(canonical["id"], "cm-API-Football v3-778899")
+
+
 if __name__ == "__main__":
     unittest.main()
