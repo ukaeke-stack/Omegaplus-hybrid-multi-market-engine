@@ -375,7 +375,7 @@ def fit_elo_and_poisson(
     # Team form is normalized inside its own competition. A club appearing in
     # multiple competitions must not inherit strength from a different league.
     league_means = {
-        league: (rates["home"] + rates["away"]) / 2.0
+        league.casefold(): (rates["home"] + rates["away"]) / 2.0
         for league, rates in fit_league_goal_baselines(train).items()
     }
     prior_weight = 5.0
