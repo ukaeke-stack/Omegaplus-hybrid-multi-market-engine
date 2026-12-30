@@ -106,7 +106,8 @@ class TestEndToEndPipeline(unittest.TestCase):
                     "ft_away": 1 if i % 3 == 0 else 0,
                     "ht_home": 1 if i % 2 == 0 else 0,
                     "ht_away": 0,
-                    "source_observation_timestamp": f"2025-{month:02d}-{day:02d}T17:00:00Z",
+                    "source_observation_timestamp": f"2025-{month:02d}-{day:02d}T10:00:00Z",
+                    "result_availability_timestamp": f"2025-{month:02d}-{day:02d}T17:02:00Z",
                 }
             )
         # Date-only (no kickoff time) -> STATISTICALLY_USABLE, NEVER TRAINING_ELIGIBLE
