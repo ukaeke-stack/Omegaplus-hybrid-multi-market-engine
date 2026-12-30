@@ -39,4 +39,10 @@ jobs:
           OMEGA_REGISTRY_DIR: /tmp/omega-ci-registry
         run: python -m pytest -q
       - name: Build Render backend image and verify pinned data acquisition
-        run: docker build -f backend/Dockerfile backend
+        run: docker build -f backend/Dockerfile -t omegaplus-backend-ci backend
+      - name: Verify WFD importer against bundled source data (dry run)
+        run: |
+          docker run --rm \
+            -e DATABASE_URL=postgresql://ci:ci@127.0.0.1:5432/ci \
+            omegaplus-backend-ci \
+            python /app/scripts/import_wfd_canonical.py --dry-run
