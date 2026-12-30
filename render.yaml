@@ -16,6 +16,12 @@ services:
     envVars:
       - key: OMEGA_BACKEND_TOKEN
         generateValue: true
+      - key: SPORTYBET_PUBLIC_API_ENABLED
+        value: "true"
+      - key: SPORTYBET_API_BASE_URL
+        value: https://www.sportybet.com
+      - key: SPORTYBET_REGION
+        value: ng
       - key: CREDENTIAL_ENC_KEY
         sync: false
       - key: DATABASE_URL
