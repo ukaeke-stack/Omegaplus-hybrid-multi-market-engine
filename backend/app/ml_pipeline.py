@@ -690,11 +690,28 @@ def predict_expected_goals(
     return max(0.25, home_xg), max(0.25, away_xg)
 
 
+UNIFORM_1X2_BRIER = 1.0 / 3.0
+UNIFORM_1X2_LOG_LOSS = math.log(3.0)
+MAX_PROMOTION_ECE = 0.20
+
+
+def _beats_uniform_1x2_baseline(report: EvaluationReport) -> bool:
+    """Require holdout skill beyond the non-informative uniform 1X2 forecast."""
+    return (
+        report.sample_size >= 100
+        and report.brier_score < UNIFORM_1X2_BRIER
+        and report.log_loss < UNIFORM_1X2_LOG_LOSS
+        and report.ece <= MAX_PROMOTION_ECE
+    )
+
+
 def should_promote(champion: Optional[EvaluationReport], challenger: EvaluationReport, min_samples: int = 100) -> bool:
-    """Require a meaningful unseen holdout before any production promotion."""
-    if challenger.sample_size < min_samples:
+    """Require unseen holdout skill beyond uniform and, when present, the incumbent."""
+    if challenger.sample_size < min_samples or not _beats_uniform_1x2_baseline(challenger):
         return False
     if champion is None or champion.sample_size == 0:
+        return True
+    if not _beats_uniform_1x2_baseline(champion):
         return True
     return (champion.brier_score - challenger.brier_score) >= 0.005 and challenger.log_loss <= champion.log_loss
 
@@ -790,6 +807,7 @@ class ModelRegistry:
         model_name: str = "Omega-Poisson-DixonColes",
         rho: float = -0.11,
         walk_forward_folds: int = 0,
+        walk_forward_report: Optional[dict] = None,
     ) -> ModelArtifact:
         train, val, test = split_chronologically(samples)
         if has_temporal_leakage(train, val, test):
@@ -842,8 +860,20 @@ class ModelRegistry:
         )
         # A holdout score alone is insufficient: require all configured
         # expanding-window folds as an independent temporal robustness gate.
-        promoted = (
+        wf_brier = (walk_forward_report or {}).get("mean_brier")
+        wf_log_loss = (walk_forward_report or {}).get("mean_log_loss")
+        wf_ece = (walk_forward_report or {}).get("mean_ece")
+        walk_forward_quality_passed = (
             walk_forward_folds >= 3
+            and wf_brier is not None
+            and wf_log_loss is not None
+            and wf_ece is not None
+            and wf_brier < UNIFORM_1X2_BRIER
+            and wf_log_loss < UNIFORM_1X2_LOG_LOSS
+            and wf_ece <= MAX_PROMOTION_ECE
+        )
+        promoted = (
+            walk_forward_quality_passed
             and should_promote(champion_holdout_metrics, draft.test_metrics)
         )
         draft.status = "Champion" if promoted else "Challenger"
