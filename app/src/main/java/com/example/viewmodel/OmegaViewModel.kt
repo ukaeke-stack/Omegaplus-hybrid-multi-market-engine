@@ -190,7 +190,6 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
         }
         refreshCredentialMetadata()
         loadPersistentData()
-        seedVaultIfEmpty()
         refreshCounts()
     }
 
@@ -474,38 +473,6 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
                     historicalTrainingEligibleCount = trainEligible
                 )
             }
-        }
-    }
-
-    private fun seedVaultIfEmpty() {
-        viewModelScope.launch(Dispatchers.IO) {
-            if (dao.getPredictionCount() > 0) return@launch
-            val nowFormatted = nowStr()
-            val entities = OmegaRepository.initialFixtures.flatMap { fixture ->
-                fixture.predictions.map { pred ->
-                    PredictionEntity(
-                        id = "vault-${fixture.id}-${pred.marketName}",
-                        fixtureId = fixture.id,
-                        marketName = pred.marketName,
-                        selection = pred.selection,
-                        probability = pred.probability,
-                        oddsDecimal = pred.oddsDecimal,
-                        modelName = pred.modelName,
-                        confidence = pred.confidence,
-                        status = pred.status.name,
-                        competition = fixture.competition,
-                        homeTeam = fixture.homeTeam.name,
-                        awayTeam = fixture.awayTeam.name,
-                        matchDate = fixture.dateString,
-                        modelVersion = OmegaPredictionEngine.MODEL_VERSION,
-                        sourceProvenance = "Reference Seed (Poisson-DixonColes)",
-                        creationTimestamp = nowFormatted,
-                        settlementStatus = "PENDING",
-                        trainingEligibility = false
-                    )
-                }
-            }
-            dao.insertPredictions(entities)
         }
     }
 
