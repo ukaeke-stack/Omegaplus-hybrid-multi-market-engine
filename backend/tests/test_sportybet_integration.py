@@ -11,6 +11,7 @@ Explicitly distinguishes:
 
 from __future__ import annotations
 
+import json
 import os
 import tempfile
 from pathlib import Path
@@ -506,7 +507,15 @@ def test_existing_direct_sportybet_integration_allows_live_non_staking_booking_w
         if request.url.path == "/api/ng/factsCenter/pcUpcomingEvents":
             return httpx.Response(200, json={"bizCode": 10000, "data": {"tournaments": [{"events": _sample_events()}]}})
         if request.url.path == "/api/ng/orders/share" and request.method == "POST":
-            share_post_calls.append(request.read())
+            share_post_calls.append(
+                {
+                    "body": json.loads(request.content),
+                    "country": request.headers.get("current-country"),
+                    "origin": request.headers.get("origin"),
+                    "referer": request.headers.get("referer"),
+                    "accept": request.headers.get("accept"),
+                }
+            )
             return httpx.Response(
                 200,
                 json={
@@ -556,6 +565,19 @@ def test_existing_direct_sportybet_integration_allows_live_non_staking_booking_w
         assert response.status_code == 200
         assert response.json()["share_code"] == "DIRECT9K"
         assert len(share_post_calls) == 1
+        assert share_post_calls[0]["body"] == {
+            "selections": [
+                {
+                    "eventId": "sr:match:500001",
+                    "marketId": "1",
+                    "outcomeId": "1",
+                }
+            ]
+        }
+        assert share_post_calls[0]["country"] == "NG"
+        assert share_post_calls[0]["origin"] == "https://www.sportybet.com"
+        assert share_post_calls[0]["referer"] == "https://www.sportybet.com/ng/"
+        assert "application/json" in share_post_calls[0]["accept"]
     finally:
         backend_main.sportybet_client = original
 
