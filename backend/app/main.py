@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import math
 import os
 import time
 import uuid
@@ -998,7 +999,7 @@ def train_model(req: TrainRequest):
             "walk_forward_folds_required": 3,
             "walk_forward_folds_passed": wf["folds_executed"],
             "uniform_1x2_brier_reference": round(1.0 / 3.0, 4),
-            "uniform_1x2_log_loss_reference": round(__import__("math").log(3.0), 4),
+            "uniform_1x2_log_loss_reference": round(math.log(3.0), 4),
             "maximum_ece": 0.20,
             "holdout_sample_count": artifact.test_metrics.sample_size,
             "holdout_brier": artifact.test_metrics.brier_score,
