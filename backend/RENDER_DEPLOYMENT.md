@@ -38,6 +38,8 @@ Before production use, upgrade the database and web service to suitable paid pla
 
 The transferred engine source is present in the backend image, but copying code is not the same as completing its runtime integration or training a model. WFD data readiness must pass the source checksum, row-level licensing, date-precision and chronological evidence gates before rows are promoted to training. No midnight kickoff times or missing result-availability timestamps may be invented.
 
+Training eligibility now requires all of the following: an exact timezone-aware kickoff, a valid final score, a source/feature observation strictly before kickoff, and a separately recorded result-availability timestamp strictly after kickoff. A historical API fetch performed after kickoff is statistically usable at most; it is not a pre-match training snapshot. When a fixture was first observed before kickoff and later reconciled with a result, the original observation timestamp is retained and the later result timestamp is recorded.
+
 
 ## Dixon-Coles API contract
 
