@@ -398,10 +398,16 @@ class OmegaDatabase:
                 cur.execute("SELECT version FROM schema_migrations ORDER BY version")
                 rows = cur.fetchall()
                 migrations = [r["version"] for r in rows]
+                database_name = None
+                if self.is_postgres:
+                    cur.execute("SELECT current_database() AS database_name")
+                    database_row = cur.fetchone()
+                    database_name = database_row["database_name"] if database_row else None
             return {
                 "healthy": True,
                 "engine": self.engine,
                 "postgres_connected": self.is_postgres,
+                "database_name": database_name,
                 "migrations": migrations,
                 "last_error": None,
             }

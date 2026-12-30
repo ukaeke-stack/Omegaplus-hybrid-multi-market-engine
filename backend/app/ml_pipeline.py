@@ -79,7 +79,10 @@ def detect_optional_ml_engines() -> List[str]:
         try:
             __import__(pkg)
             available.append(label)
-        except ImportError:
+        except (ImportError, OSError):
+            # Optional native ML packages must never make API health checks fail.
+            # Missing shared libraries (for example libgomp) mean unavailable,
+            # not a fatal backend startup condition.
             pass
     return available
 
