@@ -7,6 +7,7 @@ import com.example.data.room.CommandEntity
 import com.example.data.room.FixtureEntity
 import com.example.data.room.OmegaDatabase
 import com.example.data.room.PredictionEntity
+import com.example.data.room.SelectionBasketEntity
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -82,6 +83,68 @@ class OmegaDatabaseTest {
 
         val historical = dao.getAllHistoricalPredictions().first()
         assertTrue("Historical vault must contain prediction", historical.isNotEmpty())
+    }
+
+
+    private fun basketItem(id: String, market: String = "Over/Under 2.5") = SelectionBasketEntity(
+        id = id,
+        fixtureId = "fixture-1",
+        competition = "Premier League",
+        homeTeamId = "ars",
+        homeTeamName = "Arsenal",
+        homeTeamShortName = "ARS",
+        homeTeamLogoUrl = "https://example.test/ars.png",
+        homeTeamLeaguePosition = 1,
+        homeTeamFormCsv = "W,D,W",
+        awayTeamId = "che",
+        awayTeamName = "Chelsea",
+        awayTeamShortName = "CHE",
+        awayTeamLogoUrl = "https://example.test/che.png",
+        awayTeamLeaguePosition = 5,
+        awayTeamFormCsv = "D,L,W",
+        kickoffTime = "20:00",
+        dateString = "2026-12-30",
+        fixtureStatus = "UPCOMING",
+        scoreHome = null,
+        scoreAway = null,
+        venue = "Emirates Stadium",
+        xGHome = 1.8,
+        xGAway = 1.2,
+        isLiveData = true,
+        providerSource = "api-football",
+        marketName = market,
+        selection = "Over 2.5 Goals",
+        probability = 0.67,
+        oddsDecimal = 1.42,
+        modelName = "Poisson-DixonColes-v3.0",
+        confidence = "High",
+        predictionStatus = "PENDING",
+        settledResult = null,
+        selectedAt = "2026-12-30 10:00"
+    )
+
+    @Test
+    fun selectionBasketSnapshotsPersistAndCanBeReplacedOrCleared() = runBlocking {
+        val dao = database.omegaDao()
+        dao.upsertSelectionBasketItem(basketItem("fixture-1|Over/Under 2.5|Over 2.5 Goals"))
+
+        val saved = dao.observeSelectionBasket().first()
+        assertEquals(1, saved.size)
+        assertEquals("Arsenal", saved.first().homeTeamName)
+        assertEquals("Chelsea", saved.first().awayTeamName)
+        assertEquals("Over 2.5 Goals", saved.first().selection)
+        assertEquals(1.8, saved.first().xGHome, 0.001)
+
+        dao.replaceSelectionBasket(
+            listOf(
+                basketItem("fixture-1|Over/Under 2.5|Over 2.5 Goals"),
+                basketItem("fixture-1|1X2|Over 2.5 Goals", "1X2")
+            )
+        )
+        assertEquals(2, dao.observeSelectionBasket().first().size)
+
+        dao.clearSelectionBasket()
+        assertTrue(dao.observeSelectionBasket().first().isEmpty())
     }
 
     @Test
