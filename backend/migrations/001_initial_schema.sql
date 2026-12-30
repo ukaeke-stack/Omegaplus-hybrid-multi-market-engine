@@ -209,6 +209,9 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     status TEXT NOT NULL,
     operator TEXT NOT NULL DEFAULT 'system',
     timestamp_epoch BIGINT NOT NULL
-);
+ );
+
+-- Repair older/partial audit_logs schemas before creating the timestamp index.
+ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS timestamp_epoch BIGINT NOT NULL DEFAULT 0;
 
 CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit_logs(timestamp_epoch DESC);
