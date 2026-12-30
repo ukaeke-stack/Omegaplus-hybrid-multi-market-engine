@@ -60,6 +60,7 @@ from .truth_engine import (
     ingest_matches,
 )
 from .training_eligibility import canonical_row_is_trainable
+from .prediction_eligibility import validate_pre_match_fixture
 
 logger = get_logger("omegaplus.api")
 
@@ -728,6 +729,23 @@ def generate_predictions(req: GeneratePredictionsRequest):
             detail="No trained champion model is available. Prediction generation is blocked until a validated champion is promoted.",
         )
 
+    fixture = db.fetch_one(
+        "SELECT id, kickoff_timestamp, source_observation_timestamp, match_status "
+        "FROM canonical_matches WHERE id = ?",
+        (req.fixture_id,),
+    )
+    if fixture is None:
+        raise HTTPException(status_code=404, detail="Fixture is not present in the canonical database.")
+    generated_at = datetime.now(timezone.utc)
+    valid, reason = validate_pre_match_fixture(
+        fixture,
+        generated_at_utc=generated_at,
+        requested_kickoff_timestamp=req.kickoff_timestamp,
+        model_trained_at_epoch=getattr(champ, "trained_at_epoch", None),
+    )
+    if not valid:
+        raise HTTPException(status_code=422, detail=reason)
+
     try:
         h_xg, a_xg = predict_expected_goals(
             champ, req.competition, req.home_team, req.away_team
@@ -1249,7 +1267,17 @@ async def _execute_admin_job(job_name: str) -> dict[str, Any]:
                 jid = db.record_job("generate_predictions", "SKIPPED", summary=msg)
                 return {"job_id": jid, "job_name": job_name, "status": "SKIPPED", "summary": msg}
             persisted_total = 0
+            generated_at = datetime.now(timezone.utc)
             for m in upcoming:
+                valid, reason = validate_pre_match_fixture(
+                    m,
+                    generated_at_utc=generated_at,
+                    requested_kickoff_timestamp=m.get("kickoff_timestamp"),
+                    model_trained_at_epoch=getattr(champ, "trained_at_epoch", None),
+                )
+                if not valid:
+                    logger.info("Skipping fixture %s: %s", m.get("id"), reason)
+                    continue
                 try:
                     h_xg, a_xg = predict_expected_goals(
                         champ, m["competition"], m["home_team"], m["away_team"]
