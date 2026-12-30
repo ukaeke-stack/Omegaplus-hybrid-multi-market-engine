@@ -72,12 +72,13 @@ def import_csv(csv_path: Path, database_url: str, dry_run: bool = False) -> dict
                     source_id = payload["match_id"]
                     raw_json = json.dumps(payload, ensure_ascii=False, sort_keys=True)
                     raw_hash = sha256_bytes(raw_json.encode("utf-8"))
-                    comp = payload["competition_id"]
+                    competition_id = payload["competition_id"]
+                    comp = payload["competition_name"] or competition_id
                     home = payload["home_team"]
                     away = payload["away_team"]
                     match_date = payload["date"]
                     fingerprint_src = "|".join(
-                        (comp, match_date, home.casefold(), away.casefold())
+                        (competition_id, match_date, home.casefold(), away.casefold())
                     )
                     fingerprint = sha256_bytes(fingerprint_src.encode("utf-8"))
                     match_id = "wfd-" + sha256_bytes(
@@ -90,6 +91,8 @@ def import_csv(csv_path: Path, database_url: str, dry_run: bool = False) -> dict
                             "doi": "10.5281/zenodo.24420784",
                             "archive_sha256": manifest.get("archive_sha256"),
                             "source_record_id": source_id,
+                            "competition_id": competition_id,
+                            "competition_name": comp,
                             "match_date": match_date,
                             "date_precision": "date",
                             "upstream_source": payload["upstream_source"],
