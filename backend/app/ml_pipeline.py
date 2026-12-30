@@ -839,6 +839,10 @@ class ModelRegistry:
         walk_forward_report: Optional[dict] = None,
     ) -> ModelArtifact:
         train, val, test = split_chronologically(samples)
+        if not train or not val or not test:
+            raise ValueError(
+                "Training requires at least three distinct kickoff-time groups so train, validation, and test partitions are independent."
+            )
         if has_temporal_leakage(train, val, test):
             raise ValueError("Temporal leakage detected in chronological split.")
 
