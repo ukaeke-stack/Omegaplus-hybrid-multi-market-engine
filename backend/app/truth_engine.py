@@ -242,6 +242,17 @@ def ingest_matches(
             (rec.provider, rec.provider_match_id),
         )
         if existing_by_provider is not None:
+            # Only the backend's own provider adapter may reconcile a trusted
+            # pre-match fixture with a later result. Public uploads cannot
+            # overwrite the score or chronology of an already observed fixture.
+            if (
+                existing_by_provider["ft_home"] is None
+                and rec.ft_home is not None
+                and not trusted_server_observation
+            ):
+                report.duplicates_skipped += 1
+                continue
+
             # Reconcile result update if a previously upcoming match is now finished
             if existing_by_provider["ft_home"] is None and rec.ft_home is not None:
                 # Preserve the original pre-match observation from the first
