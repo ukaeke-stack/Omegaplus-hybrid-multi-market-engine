@@ -103,8 +103,9 @@ class TestMlPipeline(unittest.TestCase):
 
         _, attack, defense, avg_home, avg_away = fit_elo_and_poisson(samples)
         baselines = fit_league_goal_baselines(samples)
-        self.assertEqual(baselines["League A"]["home"], 1.0)
-        self.assertEqual(baselines["League B"]["home"], 3.0)
+        self.assertGreater(baselines["League B"]["home"], baselines["League A"]["home"])
+        self.assertEqual(baselines["League A"]["matches"], 60)
+        self.assertEqual(baselines["League B"]["matches"], 60)
         self.assertIn("league a::club one", attack)
         self.assertIn("league b::club one", attack)
         self.assertNotEqual(attack["league a::club one"], attack["league b::club one"])
@@ -134,6 +135,30 @@ class TestMlPipeline(unittest.TestCase):
         self.assertGreater(league_b_xg[1], league_a_xg[1])
         with self.assertRaises(ValueError):
             predict_expected_goals(artifact, "Unseen League", "Club One", "Club Two")
+
+        sparse_samples = samples[:20]
+        _, sparse_attack, sparse_defense, sparse_home, sparse_away = fit_elo_and_poisson(sparse_samples)
+        sparse_artifact = ModelArtifact(
+            version_id="sparse-league-test",
+            model_name="Sparse-League",
+            family="Poisson-DixonColes",
+            trained_at_epoch=1_700_000_000,
+            train_size=len(sparse_samples),
+            val_size=0,
+            test_size=0,
+            home_advantage_elo=65.0,
+            rho_dixon_coles=-0.11,
+            league_avg_home_goals=sparse_home,
+            league_avg_away_goals=sparse_away,
+            league_goal_rates=fit_league_goal_baselines(sparse_samples),
+            team_attack=sparse_attack,
+            team_defense=sparse_defense,
+            team_elo={},
+            test_metrics=EvaluationReport(0, 0.0, 0.0, 0.0, 0.0),
+            status="Challenger",
+        )
+        with self.assertRaisesRegex(ValueError, "30 are required"):
+            predict_expected_goals(sparse_artifact, "League A", "Club One", "Club Two")
 
     def test_registry_fits_rho_on_training_partition_only(self):
         with tempfile.TemporaryDirectory() as tmp:
