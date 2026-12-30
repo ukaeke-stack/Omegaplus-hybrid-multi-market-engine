@@ -16,6 +16,11 @@ on:
     branches: ["feature/render-wfd-data-bootstrap"]
     paths:
       - "backend/**"
+      - "app/**"
+      - "gradle/**"
+      - "gradlew"
+      - "*.gradle.kts"
+      - "gradle.properties"
       - "render.yaml"
       - ".github/workflows/backend-ci.yml"
 
