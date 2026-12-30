@@ -2,6 +2,13 @@ FROM python:3.11-slim
 
 WORKDIR /app
 
+# LightGBM (and other optional native ML engines) needs the OpenMP runtime.
+# Keep the runtime image minimal while providing the shared library required
+# by the optional model-engine capability probe.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
