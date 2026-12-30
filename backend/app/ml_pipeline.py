@@ -118,18 +118,30 @@ def _team_key(league: str, team: str) -> str:
     return f"{league.strip().casefold()}::{team.strip().casefold()}"
 
 
+MIN_COMPETITION_MATCHES = 30
+LEAGUE_BASELINE_PRIOR_MATCHES = 30.0
+
+
 def fit_league_goal_baselines(train: List[MatchSample]) -> Dict[str, Dict[str, float]]:
-    """Fit home/away scoring environments separately for each competition."""
+    """Fit competition scoring environments with empirical-Bayes shrinkage."""
     grouped: Dict[str, Dict[str, List[int]]] = {}
     for match in train:
         key = match.league.strip()
         bucket = grouped.setdefault(key, {"home": [], "away": []})
         bucket["home"].append(match.home_goals)
         bucket["away"].append(match.away_goals)
+    global_home = max(sum(m.home_goals for m in train) / max(len(train), 1), 0.5)
+    global_away = max(sum(m.away_goals for m in train) / max(len(train), 1), 0.5)
     return {
         league: {
-            "home": round(max(sum(values["home"]) / len(values["home"]), 0.5), 4),
-            "away": round(max(sum(values["away"]) / len(values["away"]), 0.5), 4),
+            "home": round(
+                max((sum(values["home"]) + LEAGUE_BASELINE_PRIOR_MATCHES * global_home) /
+                    (len(values["home"]) + LEAGUE_BASELINE_PRIOR_MATCHES), 0.5), 4
+            ),
+            "away": round(
+                max((sum(values["away"]) + LEAGUE_BASELINE_PRIOR_MATCHES * global_away) /
+                    (len(values["away"]) + LEAGUE_BASELINE_PRIOR_MATCHES), 0.5), 4
+            ),
             "matches": len(values["home"]),
         }
         for league, values in grouped.items()
@@ -464,6 +476,15 @@ def evaluate_multiclass_probabilities(
 
 
 def evaluate_artifact(artifact: ModelArtifact, samples: List[MatchSample]) -> EvaluationReport:
+    if artifact.league_goal_rates:
+        samples = [
+            match for match in samples
+            if any(
+                name.casefold() == match.league.strip().casefold()
+                and rates.get("matches", 0) >= MIN_COMPETITION_MATCHES
+                for name, rates in artifact.league_goal_rates.items()
+            )
+        ]
     if not samples:
         return EvaluationReport(0, 0.0, 0.0, 0.0, 0.0)
     probability_rows: List[Tuple[float, float, float]] = []
@@ -513,6 +534,11 @@ def predict_expected_goals(
     )
     if baseline is None:
         raise ValueError(f"No trained goal baseline exists for competition: {competition}")
+    if baseline.get("matches", 0) < MIN_COMPETITION_MATCHES:
+        raise ValueError(
+            f"Competition {competition} has only {baseline.get('matches', 0)} eligible training matches; "
+            f"{MIN_COMPETITION_MATCHES} are required."
+        )
     home_key = _team_key(competition, home_team)
     away_key = _team_key(competition, away_team)
     home_xg = baseline["home"] * artifact.team_attack.get(home_key, 1.0) * artifact.team_defense.get(away_key, 1.0)
