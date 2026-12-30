@@ -677,8 +677,16 @@ def predict_expected_goals(
         )
     home_key = _team_key(competition, home_team)
     away_key = _team_key(competition, away_team)
-    home_xg = baseline["home"] * artifact.team_attack.get(home_key, 1.0) * artifact.team_defense.get(away_key, 1.0)
-    away_xg = baseline["away"] * artifact.team_attack.get(away_key, 1.0) * artifact.team_defense.get(home_key, 1.0)
+    home_xg = (
+        baseline["home"]
+        * artifact.team_home_attack.get(home_key, artifact.team_attack.get(home_key, 1.0))
+        * artifact.team_away_defense.get(away_key, artifact.team_defense.get(away_key, 1.0))
+    )
+    away_xg = (
+        baseline["away"]
+        * artifact.team_away_attack.get(away_key, artifact.team_attack.get(away_key, 1.0))
+        * artifact.team_home_defense.get(home_key, artifact.team_defense.get(home_key, 1.0))
+    )
     return max(0.25, home_xg), max(0.25, away_xg)
 
 
