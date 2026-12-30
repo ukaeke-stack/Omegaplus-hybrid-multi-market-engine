@@ -257,10 +257,10 @@ class SportyBetStatusResult:
     origin: str = SPORTYBET_ORIGIN
     waf_challenge_detected: bool = False
     authorization_requirements: str = (
-        "Requires written SportyBet partner authorization (partners@sportybet.com), "
-        "dedicated HTTPS partner endpoint (SPORTYBET_PARTNER_BASE_URL), "
-        "partner credentials (SPORTYBET_PARTNER_API_KEY), and "
-        "SPORTYBET_AUTHORIZED_PARTNER_ENABLED=true."
+        "Uses the existing direct SportyBet Nigeria non-staking share API; "
+        "HTTPS API base URL (SPORTYBET_API_BASE_URL), "
+        "optional partner credentials only if separately issued, and "
+        "SPORTYBET_PUBLIC_API_ENABLED=true."
     )
     supported_markets: list[str] = field(
         default_factory=lambda: sorted({k[0] for k in SPORTYBET_MARKET_CATALOG.keys()})
@@ -306,7 +306,7 @@ class SportyBetError(RuntimeError):
 class SportyBetNigeriaClient:
     """
     HTTPS-only client for SportyBet Nigeria non-staking booking integration.
-    Disabled by default unless authorized partner credentials and explicit permission are configured.
+    Uses the existing non-staking SportyBet share-slip flow; it does not authenticate customer accounts or place wagers.
     """
 
     def __init__(
