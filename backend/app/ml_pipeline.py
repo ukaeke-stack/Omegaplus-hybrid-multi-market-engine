@@ -60,6 +60,11 @@ class ModelArtifact:
     team_elo: Dict[str, float]
     test_metrics: EvaluationReport
     status: str  # "Champion", "Challenger", "Archived"
+    # Competition-scoped, venue-specific strengths; empty on legacy artifacts.
+    team_home_attack: Dict[str, float] = field(default_factory=dict)
+    team_away_attack: Dict[str, float] = field(default_factory=dict)
+    team_home_defense: Dict[str, float] = field(default_factory=dict)
+    team_away_defense: Dict[str, float] = field(default_factory=dict)
     extra_engines_available: List[str] = field(default_factory=list)
 
 
@@ -166,9 +171,115 @@ def _rates_for_match(
         raise ValueError(f"No training baseline exists for competition: {match.league}")
     home_key = _team_key(match.league, match.home_team)
     away_key = _team_key(match.league, match.away_team)
-    home_xg = max(0.25, baseline["home"] * attack.get(home_key, 1.0) * defense.get(away_key, 1.0))
-    away_xg = max(0.25, baseline["away"] * attack.get(away_key, 1.0) * defense.get(home_key, 1.0))
+    home_xg = max(
+        0.25,
+        baseline["home"]
+        * artifact.team_home_attack.get(home_key, attack.get(home_key, 1.0))
+        * artifact.team_away_defense.get(away_key, defense.get(away_key, 1.0)),
+    )
+    away_xg = max(
+        0.25,
+        baseline["away"]
+        * artifact.team_away_attack.get(away_key, attack.get(away_key, 1.0))
+        * artifact.team_home_defense.get(home_key, defense.get(home_key, 1.0)),
+    )
     return home_xg, away_xg
+
+
+
+TEAM_FORM_HALF_LIFE_DAYS = 180.0
+TEAM_STRENGTH_PRIOR_MATCHES = 5.0
+TEAM_STRENGTH_ITERATIONS = 12
+
+
+def fit_home_away_team_strengths(
+    train: List[MatchSample],
+    league_goal_rates: Dict[str, Dict[str, float]],
+) -> Tuple[Dict[str, float], Dict[str, float], Dict[str, float], Dict[str, float]]:
+    """Fit venue-specific attack/defence strengths using only the supplied history.
+
+    Each observation is exponentially down-weighted with a 180-day half-life.
+    Alternating opponent-adjusted updates reduce the bias from facing unusually
+    strong or weak opponents. All parameters are isolated by competition.
+    """
+    if not train:
+        return {}, {}, {}, {}
+    latest_epoch = max(match.kickoff_epoch for match in train)
+    grouped: Dict[str, List[MatchSample]] = {}
+    for match in train:
+        grouped.setdefault(match.league.strip().casefold(), []).append(match)
+
+    home_attack: Dict[str, float] = {}
+    away_attack: Dict[str, float] = {}
+    home_defense: Dict[str, float] = {}
+    away_defense: Dict[str, float] = {}
+
+    for league_key, matches in grouped.items():
+        baseline = next(
+            (rates for name, rates in league_goal_rates.items() if name.casefold() == league_key),
+            None,
+        )
+        if baseline is None:
+            continue
+        weighted = []
+        for match in matches:
+            age_days = max(0.0, (latest_epoch - match.kickoff_epoch) / 86400.0)
+            weight = math.exp(-math.log(2.0) * age_days / TEAM_FORM_HALF_LIFE_DAYS)
+            weighted.append((match, weight))
+
+        home_teams = {_team_key(match.league, match.home_team) for match in matches}
+        away_teams = {_team_key(match.league, match.away_team) for match in matches}
+        ha = {team: 1.0 for team in home_teams}
+        aa = {team: 1.0 for team in away_teams}
+        hd = {team: 1.0 for team in home_teams}
+        ad = {team: 1.0 for team in away_teams}
+
+        def shrunk_ratio(observations: List[Tuple[float, float]]) -> float:
+            total_weight = sum(weight for _, weight in observations)
+            if total_weight <= 0.0:
+                return 1.0
+            estimate = (
+                sum(value * weight for value, weight in observations)
+                + TEAM_STRENGTH_PRIOR_MATCHES
+            ) / (total_weight + TEAM_STRENGTH_PRIOR_MATCHES)
+            return min(2.5, max(0.35, estimate))
+
+        for _ in range(TEAM_STRENGTH_ITERATIONS):
+            for team in home_teams:
+                obs = []
+                for match, weight in weighted:
+                    if _team_key(match.league, match.home_team) == team:
+                        opponent = _team_key(match.league, match.away_team)
+                        obs.append((match.home_goals / max(0.25, baseline["home"] * ad[opponent]), weight))
+                ha[team] = shrunk_ratio(obs)
+            for team in away_teams:
+                obs = []
+                for match, weight in weighted:
+                    if _team_key(match.league, match.away_team) == team:
+                        opponent = _team_key(match.league, match.home_team)
+                        obs.append((match.home_goals / max(0.25, baseline["home"] * ha[opponent]), weight))
+                ad[team] = shrunk_ratio(obs)
+            for team in away_teams:
+                obs = []
+                for match, weight in weighted:
+                    if _team_key(match.league, match.away_team) == team:
+                        opponent = _team_key(match.league, match.home_team)
+                        obs.append((match.away_goals / max(0.25, baseline["away"] * hd[opponent]), weight))
+                aa[team] = shrunk_ratio(obs)
+            for team in home_teams:
+                obs = []
+                for match, weight in weighted:
+                    if _team_key(match.league, match.home_team) == team:
+                        opponent = _team_key(match.league, match.away_team)
+                        obs.append((match.away_goals / max(0.25, baseline["away"] * aa[opponent]), weight))
+                hd[team] = shrunk_ratio(obs)
+
+        home_attack.update(ha)
+        away_attack.update(aa)
+        home_defense.update(hd)
+        away_defense.update(ad)
+
+    return home_attack, away_attack, home_defense, away_defense
 
 
 def fit_dixon_coles_rho(
@@ -217,6 +328,7 @@ def walk_forward_evaluate(samples: List[MatchSample], folds: int = 3) -> dict:
             continue
         elo, att, dfn, avg_h, avg_a = fit_elo_and_poisson(tr)
         league_rates = fit_league_goal_baselines(tr)
+        home_att, away_att, home_def, away_def = fit_home_away_team_strengths(tr, league_rates)
         rho = fit_dixon_coles_rho(tr, att, dfn, avg_h, avg_a, league_rates)
         art = ModelArtifact(
             version_id=f"wf-{k}",
@@ -231,6 +343,10 @@ def walk_forward_evaluate(samples: List[MatchSample], folds: int = 3) -> dict:
             league_avg_home_goals=avg_h,
             league_avg_away_goals=avg_a,
             league_goal_rates=league_rates,
+            team_home_attack=home_att,
+            team_away_attack=away_att,
+            team_home_defense=home_def,
+            team_away_defense=away_def,
             team_attack=att,
             team_defense=dfn,
             team_elo=elo,
@@ -637,6 +753,10 @@ class ModelRegistry:
         raw = json.loads(path.read_text(encoding="utf-8"))
         # Older registry artifacts predate competition-specific goal baselines.
         raw.setdefault("league_goal_rates", {})
+        raw.setdefault("team_home_attack", {})
+        raw.setdefault("team_away_attack", {})
+        raw.setdefault("team_home_defense", {})
+        raw.setdefault("team_away_defense", {})
         raw["test_metrics"] = EvaluationReport(**raw["test_metrics"])
         return ModelArtifact(**raw)
 
@@ -653,6 +773,7 @@ class ModelRegistry:
 
         elo, att, dfn, avg_h, avg_a = fit_elo_and_poisson(train)
         league_rates = fit_league_goal_baselines(train)
+        home_att, away_att, home_def, away_def = fit_home_away_team_strengths(train, league_rates)
         # rho is a fitted model parameter. It must be estimated from the
         # chronological training partition only, never from validation/test
         # outcomes. Recompute it here instead of trusting a caller-provided
@@ -672,6 +793,10 @@ class ModelRegistry:
             league_avg_home_goals=avg_h,
             league_avg_away_goals=avg_a,
             league_goal_rates=league_rates,
+            team_home_attack=home_att,
+            team_away_attack=away_att,
+            team_home_defense=home_def,
+            team_away_defense=away_def,
             team_attack=att,
             team_defense=dfn,
             team_elo=elo,
