@@ -41,8 +41,6 @@ from .ml_pipeline import (
     build_model_catalog_status,
     compute_roi_pct,
     detect_optional_ml_engines,
-    fit_dixon_coles_rho,
-    fit_elo_and_poisson,
     predict_1x2_probs,
     walk_forward_evaluate,
 )
@@ -890,7 +888,6 @@ def train_model(req: TrainRequest):
         raise HTTPException(status_code=400, detail=msg)
 
     samples = [MatchSample(**s.model_dump()) for s in samples_list]
-    _, att, dfn, avg_h, avg_a = fit_elo_and_poisson(samples)
     # The registry owns the chronological split and fits rho on its
     # training partition. Do not fit this parameter on the full dataset here.
     wf = walk_forward_evaluate(samples, folds=3)
