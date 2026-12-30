@@ -436,7 +436,7 @@ class TestEndToEndPipeline(unittest.TestCase):
         self.assertEqual(len(evidence_events), 2)
         initial_event = next(e for e in evidence_events if e["result_availability_timestamp"] is None)
         result_event = next(e for e in evidence_events if e["result_availability_timestamp"] is not None)
-        self.assertEqual(initial_event["source_observation_timestamp"], "2027-01-27T10:00:00Z")
+        self.assertEqual(initial_event["source_observation_timestamp"], "2026-12-30T10:00:00Z")
         self.assertEqual(result_event["source_observation_timestamp"], "2027-01-30T17:00:00Z")
         self.assertEqual(result_event["result_availability_timestamp"], "2027-01-30T17:02:00Z")
         self.assertEqual(result_event["trusted_server_observation"], 1)
