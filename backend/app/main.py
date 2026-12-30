@@ -894,7 +894,11 @@ def train_model(req: TrainRequest):
     # The registry owns the chronological split and fits rho on its
     # training partition. Do not fit this parameter on the full dataset here.
     wf = walk_forward_evaluate(samples, folds=3)
-    artifact = registry.train_and_register(samples, model_name=req.model_name)
+    artifact = registry.train_and_register(
+        samples,
+        model_name=req.model_name,
+        walk_forward_folds=wf["folds_executed"],
+    )
     tuned_rho = artifact.rho_dixon_coles
 
     db.execute(
