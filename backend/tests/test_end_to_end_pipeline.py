@@ -79,6 +79,7 @@ class TestEndToEndPipeline(unittest.TestCase):
         self.assertEqual(body["database"]["engine"], "sqlite_local")
         self.assertFalse(body["database"]["postgres_connected"])
         self.assertIn("001_initial_schema", body["database"]["migrations"])
+        self.assertIn("003_raw_import_events", body["database"]["migrations"])
 
     def test_public_dataset_ingest_cannot_self_assert_training_chronology(self):
         response = self.client.post(
