@@ -493,54 +493,71 @@ def test_mocked_share_unavailable_outcomes_bizcode_waf_and_timeout_no_retry():
         backend_main.sportybet_client = orig
 
 
-def test_unauthorized_default_blocks_booking_and_reports_access_restricted():
-    """When authorized partner mode is disabled (default), validate and booking-code endpoints stay disabled (403)."""
+def test_public_sportybet_api_mode_allows_non_staking_booking_without_partner_key(monkeypatch):
+    """The previous OMEGAPLUS public API flow must not be blocked by a partner-key-only gate."""
+    monkeypatch.setenv("SPORTYBET_PUBLIC_API_ENABLED", "true")
     post_called = False
 
     def handler(request: httpx.Request) -> httpx.Response:
         nonlocal post_called
         if request.url.path == "/api/ng/factsCenter/popularAndSportList":
-            return httpx.Response(200, json={"bizCode": 10000, "data": {"sportList": []}})
-        post_called = True
-        return httpx.Response(200, json={"bizCode": 10000})
+            return httpx.Response(200, json={"bizCode": 10000, "data": {"sportList": [{"id": "sr:sport:1"}]}})
+        if request.url.path == "/api/ng/factsCenter/pcUpcomingEvents":
+            return httpx.Response(200, json={"bizCode": 10000, "data": {"tournaments": [{"events": _sample_events()}]}})
+        if request.url.path == "/api/ng/orders/share" and request.method == "POST":
+            post_called = True
+            return httpx.Response(200, json={"bizCode": 10000, "data": {"shareCode": "LIVEFLOW1", "outcomes": []}})
+        return httpx.Response(404, json={})
 
     orig = backend_main.sportybet_client
     backend_main.sportybet_client = _make_mock_sportybet_client(
-        handler,
-        authorized_partner_mode=False,
-        partner_api_key="",
+        handler, authorized_partner_mode=False, partner_api_key=""
     )
     client = TestClient(backend_main.app)
     try:
-        st = client.get("/api/v1/sportybet/status", headers=AUTH_HEADERS)
-        assert st.status_code == 200
-        assert st.json()["available"] is False
-        assert st.json()["authorized"] is False
-        assert st.json()["admin_status"] == "Access restricted"
-        assert st.json()["status_code"] == "PARTNER_AUTHORIZATION_REQUIRED"
+        status = client.get("/api/v1/sportybet/status", headers=AUTH_HEADERS)
+        assert status.status_code == 200
+        assert status.json()["available"] is True
+        assert status.json()["admin_status"] == "Connected"
+        assert status.json()["partner_credentials_configured"] is False
 
-        sel_payload = {
-            "selections": [
-                {
-                    "fixture_id": "fx-101",
-                    "home_team": "Arsenal",
-                    "away_team": "Manchester City",
-                    "market_name": "1X2",
-                    "selection": "Home Win",
-                }
-            ]
-        }
-        val_resp = client.post("/api/v1/sportybet/validate", json=sel_payload, headers=AUTH_HEADERS)
-        assert val_resp.status_code == 403
-        assert val_resp.json()["status_code"] == "ACCESS_RESTRICTED"
+        payload = {"selections": [{
+            "fixture_id": "fx-101", "home_team": "Arsenal", "away_team": "Manchester City",
+            "market_name": "1X2", "selection": "Home Win",
+        }]}
+        validation = client.post("/api/v1/sportybet/validate", json=payload, headers=AUTH_HEADERS)
+        assert validation.status_code == 200
+        assert validation.json()["all_valid"] is True
 
-        bk_resp = client.post("/api/v1/sportybet/booking-code", json=sel_payload, headers=AUTH_HEADERS)
-        assert bk_resp.status_code == 403
-        assert bk_resp.json()["status_code"] == "ACCESS_RESTRICTED"
-        assert post_called is False
+        created = client.post("/api/v1/sportybet/booking-code", json=payload, headers=AUTH_HEADERS)
+        assert created.status_code == 200
+        assert created.json()["share_code"] == "LIVEFLOW1"
+        assert post_called is True
     finally:
         backend_main.sportybet_client = orig
 
+
+def test_public_sportybet_api_can_be_disabled_explicitly(monkeypatch):
+    monkeypatch.setenv("SPORTYBET_PUBLIC_API_ENABLED", "false")
+    client = TestClient(backend_main.app)
+    orig = backend_main.sportybet_client
+    backend_main.sportybet_client = _make_mock_sportybet_client(
+        lambda request: httpx.Response(200, json={"bizCode": 10000}),
+        authorized_partner_mode=False, partner_api_key=""
+    )
+    try:
+        status = client.get("/api/v1/sportybet/status", headers=AUTH_HEADERS)
+        assert status.status_code == 200
+        assert status.json()["available"] is False
+        assert status.json()["status_code"] == "ACCESS_RESTRICTED"
+        payload = {"selections": [{
+            "fixture_id": "fx-101", "home_team": "Arsenal", "away_team": "Manchester City",
+            "market_name": "1X2", "selection": "Home Win",
+        }]}
+        response = client.post("/api/v1/sportybet/booking-code", json=payload, headers=AUTH_HEADERS)
+        assert response.status_code == 403
+    finally:
+        backend_main.sportybet_client = orig
 
 def test_authorized_partner_mode_auth_headers_redaction_and_admin_statuses():
     """Verifies partner credentials gating, upstream 401/403/503 mapping, and secret redaction."""
@@ -598,11 +615,7 @@ def test_authorized_partner_mode_auth_headers_redaction_and_admin_statuses():
 
 
 def test_live_non_staking_sportybet_probe_reports_honest_status():
-    """
-    Live integration probe against real https://www.sportybet.com/api/ng/factsCenter/popularAndSportList.
-    Does not fabricate success or fake codes: verifies default client stays disabled (available=False)
-    and surfaces Access restricted (WAF / missing partner authorization) or Service unavailable honestly.
-    """
+    """Live GET probe; accepts reachable public API or accurately reported WAF/network restriction."""
     import asyncio
 
     live_client = SportyBetNigeriaClient(
@@ -612,15 +625,11 @@ def test_live_non_staking_sportybet_probe_reports_honest_status():
         partner_api_key="",
     )
     status = asyncio.run(live_client.check_status())
-    assert status.available is False
-    assert status.authorized is False
-    assert status.admin_status in {"Access restricted", "Service unavailable"}
-    assert status.status_code in {
-        "PARTNER_AUTHORIZATION_REQUIRED",
-        "WAF_CHALLENGE",
-        "ACCESS_RESTRICTED",
-        "NETWORK_UNREACHABLE",
-        "SERVICE_UNAVAILABLE",
-        "UPSTREAM_HTTP_ERROR",
-        "RATE_LIMITED",
-    }
+    assert status.admin_status in {"Connected", "Access restricted", "Service unavailable"}
+    if status.available:
+        assert status.status_code == "AVAILABLE"
+    else:
+        assert status.status_code in {
+            "ACCESS_RESTRICTED", "WAF_CHALLENGE", "NETWORK_UNREACHABLE",
+            "SERVICE_UNAVAILABLE", "UPSTREAM_HTTP_ERROR", "INVALID_UPSTREAM_RESPONSE",
+        }
