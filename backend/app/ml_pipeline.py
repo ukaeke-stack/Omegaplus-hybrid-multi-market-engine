@@ -639,7 +639,7 @@ class ModelRegistry:
     def train_and_register(
         self,
         samples: List[MatchSample],
-        model_name: str = "Omega-Hybrid-Elo-DC",
+        model_name: str = "Omega-Poisson-DixonColes",
         rho: float = -0.11,
         walk_forward_folds: int = 0,
     ) -> ModelArtifact:
