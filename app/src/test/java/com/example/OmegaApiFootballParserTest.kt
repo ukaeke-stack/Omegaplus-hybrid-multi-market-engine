@@ -89,5 +89,7 @@ class OmegaApiFootballParserTest {
         assertEquals(1, fx.htScoreHome)
         assertEquals(0, fx.htScoreAway)
         assertTrue(fx.isLiveData)
+        assertEquals(0.0, fx.xGHome, 0.0)
+        assertEquals(0.0, fx.xGAway, 0.0)
     }
 }
