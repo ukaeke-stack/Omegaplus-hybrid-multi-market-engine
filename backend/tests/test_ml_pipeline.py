@@ -8,6 +8,7 @@ from app.ml_pipeline import (
     compute_brier,
     compute_ece,
     compute_log_loss,
+    evaluate_multiclass_probabilities,
     has_temporal_leakage,
     predict_1x2_probs,
     split_chronologically,
@@ -73,6 +74,28 @@ class TestMlPipeline(unittest.TestCase):
             self.assertEqual(len(fitted_rows), 70)
             self.assertEqual(artifact.rho_dixon_coles, -0.07)
             self.assertNotEqual(artifact.rho_dixon_coles, 0.42)
+
+    def test_1x2_metrics_score_home_draw_and_away_as_three_classes(self):
+        report = evaluate_multiclass_probabilities(
+            [
+                (0.80, 0.10, 0.10),
+                (0.20, 0.70, 0.10),
+                (0.10, 0.20, 0.70),
+            ],
+            [0, 1, 2],
+        )
+        self.assertEqual(report.sample_size, 3)
+        self.assertEqual(report.accuracy, 100.0)
+        self.assertAlmostEqual(report.brier_score, 0.0567, places=4)
+        self.assertGreater(report.log_loss, 0.0)
+        self.assertGreaterEqual(report.ece, 0.0)
+        self.assertLessEqual(report.ece, 1.0)
+
+    def test_1x2_metrics_reject_invalid_probability_rows(self):
+        with self.assertRaises(ValueError):
+            evaluate_multiclass_probabilities([(0.6, 0.3, 0.3)], [0])
+        with self.assertRaises(ValueError):
+            evaluate_multiclass_probabilities([(0.6, 0.4, 0.0)], [3])
 
     def test_registry_train_and_rollback(self):
         with tempfile.TemporaryDirectory() as tmp:
