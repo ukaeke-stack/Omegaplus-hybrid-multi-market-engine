@@ -371,8 +371,6 @@ class SportyBetNigeriaClient:
             )
 
     def _build_client(self) -> httpx.AsyncClient:
-        if self._client_factory is not None:
-            return self._client_factory()
         timeout = httpx.Timeout(connect=8.0, read=15.0, write=10.0, pool=8.0)
         # Keep the legacy app's ordinary JSON/API request semantics (country,
         # origin and referer) without impersonating a browser or attempting to
@@ -391,6 +389,12 @@ class SportyBetNigeriaClient:
         if self.partner_api_key:
             headers["Authorization"] = f"Bearer {self.partner_api_key}"
             headers["X-SportyBet-Partner-Key"] = self.partner_api_key
+        if self._client_factory is not None:
+            # Apply the same production headers to injected transports so tests
+            # exercise the actual outbound request contract.
+            client = self._client_factory()
+            client.headers.update(headers)
+            return client
         return httpx.AsyncClient(timeout=timeout, headers=headers, follow_redirects=False)
 
     async def _throttle(self) -> None:
