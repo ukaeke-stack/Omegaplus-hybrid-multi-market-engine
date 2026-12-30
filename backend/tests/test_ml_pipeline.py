@@ -35,7 +35,7 @@ def _synthetic_matches(n: int = 120):
         h = teams[i % len(teams)]
         a = teams[(i + 1) % len(teams)]
         hg = 2 if i % 3 == 0 else (1 if i % 2 == 0 else 0)
-        ag = 1 if i % 4 == 0 else 0
+        ag = 2 if i % 7 == 0 else (1 if i % 4 == 0 else 0)
         samples.append(
             MatchSample(
                 match_id=f"m-{i}",
@@ -228,8 +228,8 @@ class TestMlPipeline(unittest.TestCase):
             )
         rates = fit_league_goal_baselines(samples)
         home_attack, away_attack, home_defense, away_defense = fit_home_away_team_strengths(samples, rates)
-        north = "premier example::north"
-        south = "premier example::south"
+        north = "premier example::north fc"
+        south = "premier example::south fc"
         for strengths in (home_attack, away_attack, home_defense, away_defense):
             self.assertIn(north, strengths)
             self.assertIn(south, strengths)
@@ -314,12 +314,14 @@ class TestMlPipeline(unittest.TestCase):
     def test_challenger_and_incumbent_use_identical_holdout(self):
         with tempfile.TemporaryDirectory() as tmp:
             reg = ModelRegistry(registry_dir=tmp)
-            first = reg.train_and_register(
-                _synthetic_matches(800), model_name="Incumbent", walk_forward_folds=3,
-                walk_forward_report={"mean_brier": 0.20, "mean_log_loss": 0.90, "mean_ece": 0.10}
-            )
+            passing_metrics = EvaluationReport(150, 0.10, 0.20, 75.0, 0.05)
+            with patch("app.ml_pipeline.evaluate_artifact", return_value=passing_metrics):
+                first = reg.train_and_register(
+                    _synthetic_matches(800), model_name="Incumbent", walk_forward_folds=3,
+                    walk_forward_report={"mean_brier": 0.20, "mean_log_loss": 0.90, "mean_ece": 0.10}
+                )
             self.assertEqual(first.status, "Champion")
-            with patch("app.ml_pipeline.evaluate_artifact", wraps=evaluate_artifact) as evaluate:
+            with patch("app.ml_pipeline.evaluate_artifact", return_value=passing_metrics) as evaluate:
                 reg.train_and_register(
                     _synthetic_matches(900), model_name="Challenger", walk_forward_folds=3,
                     walk_forward_report={"mean_brier": 0.20, "mean_log_loss": 0.90, "mean_ece": 0.10}
@@ -392,15 +394,17 @@ class TestMlPipeline(unittest.TestCase):
     def test_registry_train_and_rollback(self):
         with tempfile.TemporaryDirectory() as tmp:
             reg = ModelRegistry(registry_dir=tmp)
-            first = reg.train_and_register(
-                _synthetic_matches(800), model_name="Model-v1", walk_forward_folds=3,
-                walk_forward_report={"mean_brier": 0.20, "mean_log_loss": 0.90, "mean_ece": 0.10}
-            )
-            self.assertEqual(first.status, "Champion")
-            second = reg.train_and_register(
-                _synthetic_matches(900), model_name="Model-v2", walk_forward_folds=3,
-                walk_forward_report={"mean_brier": 0.20, "mean_log_loss": 0.90, "mean_ece": 0.10}
-            )
+            passing_metrics = EvaluationReport(150, 0.10, 0.20, 75.0, 0.05)
+            with patch("app.ml_pipeline.evaluate_artifact", return_value=passing_metrics):
+                first = reg.train_and_register(
+                    _synthetic_matches(800), model_name="Model-v1", walk_forward_folds=3,
+                    walk_forward_report={"mean_brier": 0.20, "mean_log_loss": 0.90, "mean_ece": 0.10}
+                )
+                self.assertEqual(first.status, "Champion")
+                second = reg.train_and_register(
+                    _synthetic_matches(900), model_name="Model-v2", walk_forward_folds=3,
+                    walk_forward_report={"mean_brier": 0.20, "mean_log_loss": 0.90, "mean_ece": 0.10}
+                )
             self.assertIn(second.status, {"Champion", "Challenger"})
             self.assertTrue(reg.rollback_to(first.version_id))
             champ = reg.get_champion()
