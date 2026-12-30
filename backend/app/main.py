@@ -22,6 +22,7 @@ import math
 import os
 import time
 import uuid
+from datetime import datetime, timezone
 from contextlib import asynccontextmanager
 from typing import Any, List, Optional
 
@@ -58,6 +59,7 @@ from .truth_engine import (
     RawMatchInput,
     ingest_matches,
 )
+from .training_eligibility import canonical_row_is_trainable
 
 logger = get_logger("omegaplus.api")
 
