@@ -22,6 +22,7 @@ from app.ml_pipeline import (
     predict_1x2_probs,
     split_chronologically,
     should_promote,
+    walk_forward_evaluate,
 )
 
 
@@ -81,6 +82,11 @@ class TestMlPipeline(unittest.TestCase):
         self.assertEqual(score.call_count, 26)
         outcomes = score.call_args_list[0].args[1]
         self.assertEqual(set(outcomes), {0, 1, 2})
+
+    def test_walk_forward_does_not_count_tiny_holdout_folds(self):
+        result = walk_forward_evaluate(_synthetic_matches(31), folds=3)
+        self.assertEqual(result["folds_executed"], 0)
+        self.assertIsNone(result["mean_brier"])
 
     def test_competition_goal_baselines_and_team_strengths_are_isolated(self):
         samples = []
