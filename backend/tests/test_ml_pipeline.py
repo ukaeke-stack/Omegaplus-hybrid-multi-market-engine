@@ -1,4 +1,5 @@
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -11,6 +12,8 @@ from app.ml_pipeline import (
     compute_log_loss,
     evaluate_artifact,
     evaluate_multiclass_probabilities,
+    fit_dixon_coles_rho,
+    fit_elo_and_poisson,
     has_temporal_leakage,
     predict_1x2_probs,
     split_chronologically,
@@ -61,6 +64,18 @@ class TestMlPipeline(unittest.TestCase):
         self.assertLessEqual(compute_brier(probs, outcomes), 1.0)
         self.assertGreater(compute_log_loss(probs, outcomes), 0.0)
         self.assertGreaterEqual(compute_ece(probs, outcomes), 0.0)
+
+    def test_rho_grid_search_scores_home_draw_away_classes(self):
+        samples = _synthetic_matches(40)
+        _, attack, defense, avg_home, avg_away = fit_elo_and_poisson(samples)
+        with patch(
+            "app.ml_pipeline.evaluate_multiclass_probabilities",
+            return_value=SimpleNamespace(log_loss=0.5),
+        ) as score:
+            fit_dixon_coles_rho(samples, attack, defense, avg_home, avg_away)
+        self.assertEqual(score.call_count, 26)
+        outcomes = score.call_args_list[0].args[1]
+        self.assertEqual(set(outcomes), {0, 1, 2})
 
     def test_registry_fits_rho_on_training_partition_only(self):
         with tempfile.TemporaryDirectory() as tmp:
