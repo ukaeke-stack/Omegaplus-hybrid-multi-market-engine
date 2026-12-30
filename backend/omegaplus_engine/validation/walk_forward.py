@@ -85,6 +85,10 @@ def evaluate_over25_walk_forward(
         fit_cutoff = _utc(row.model_fit_cutoff_utc, "model_fit_cutoff_utc")
         if generated > kickoff:
             raise ValueError(f"forecast {row.match_id} was generated after kickoff")
+        if fit_cutoff > generated:
+            raise ValueError(
+                f"forecast {row.match_id} was generated before its model-fit cutoff"
+            )
         if fit_cutoff >= kickoff:
             raise ValueError(f"forecast {row.match_id} has a non-pre-match fit cutoff")
         if isinstance(row.probability, bool):
