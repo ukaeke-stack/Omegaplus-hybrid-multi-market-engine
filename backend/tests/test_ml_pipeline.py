@@ -359,6 +359,25 @@ class TestMlPipeline(unittest.TestCase):
             self.assertEqual(artifact.status, "Challenger")
             self.assertIsNone(reg.get_champion())
 
+    def test_registry_rejects_single_kickoff_training_dataset(self):
+        samples = _synthetic_matches(40)
+        same_kickoff = [
+            MatchSample(
+                match_id=sample.match_id,
+                kickoff_epoch=1_700_000_000,
+                home_team=sample.home_team,
+                away_team=sample.away_team,
+                home_goals=sample.home_goals,
+                away_goals=sample.away_goals,
+                league=sample.league,
+            )
+            for sample in samples
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            reg = ModelRegistry(registry_dir=tmp)
+            with self.assertRaisesRegex(ValueError, "three distinct kickoff-time groups"):
+                reg.train_and_register(same_kickoff, model_name="No-Holdout-Time-Groups")
+
     def test_registry_never_promotes_without_three_walk_forward_folds(self):
         with tempfile.TemporaryDirectory() as tmp:
             reg = ModelRegistry(registry_dir=tmp)
