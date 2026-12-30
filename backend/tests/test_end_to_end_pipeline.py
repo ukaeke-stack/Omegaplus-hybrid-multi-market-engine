@@ -312,8 +312,8 @@ class TestEndToEndPipeline(unittest.TestCase):
                 "home_team": "Arsenal",
                 "away_team": "Chelsea",
                 "match_status": "NS",
-                "kickoff_timestamp": "2026-05-01T15:00:00Z",
-                "source_observation_timestamp": "2026-04-28T10:00:00Z",
+                "kickoff_timestamp": "2027-01-30T15:00:00Z",
+                "source_observation_timestamp": "2027-01-27T10:00:00Z",
             }
         )
 
@@ -367,7 +367,7 @@ class TestEndToEndPipeline(unittest.TestCase):
                 "competition": "Premier League",
                 "home_team": "Arsenal",
                 "away_team": "Chelsea",
-                "kickoff_timestamp": "2026-05-01T15:00:00Z",
+                "kickoff_timestamp": "2027-01-30T15:00:00Z",
                 "odds_home": 1.90,
                 "odds_draw": 3.40,
                 "odds_away": 4.20,
@@ -419,11 +419,11 @@ class TestEndToEndPipeline(unittest.TestCase):
                     home_team="Arsenal",
                     away_team="Chelsea",
                     match_status="FT",
-                    kickoff_timestamp="2026-05-01T15:00:00Z",
+                    kickoff_timestamp="2027-01-30T15:00:00Z",
                     ft_home=2,
                     ft_away=1,
-                    source_observation_timestamp="2026-05-01T17:00:00Z",
-                    result_availability_timestamp="2026-05-01T17:02:00Z",
+                    source_observation_timestamp="2027-01-30T17:00:00Z",
+                    result_availability_timestamp="2027-01-30T17:02:00Z",
                 )
             ],
             trusted_server_observation=True,
@@ -436,9 +436,9 @@ class TestEndToEndPipeline(unittest.TestCase):
         self.assertEqual(len(evidence_events), 2)
         initial_event = next(e for e in evidence_events if e["result_availability_timestamp"] is None)
         result_event = next(e for e in evidence_events if e["result_availability_timestamp"] is not None)
-        self.assertEqual(initial_event["source_observation_timestamp"], "2026-04-28T10:00:00Z")
-        self.assertEqual(result_event["source_observation_timestamp"], "2026-05-01T17:00:00Z")
-        self.assertEqual(result_event["result_availability_timestamp"], "2026-05-01T17:02:00Z")
+        self.assertEqual(initial_event["source_observation_timestamp"], "2027-01-27T10:00:00Z")
+        self.assertEqual(result_event["source_observation_timestamp"], "2027-01-30T17:00:00Z")
+        self.assertEqual(result_event["result_availability_timestamp"], "2027-01-30T17:02:00Z")
         self.assertEqual(result_event["trusted_server_observation"], 1)
 
         # 6. Automatic settlement pass & idempotency check
