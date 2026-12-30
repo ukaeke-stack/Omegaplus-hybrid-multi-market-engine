@@ -853,26 +853,33 @@ def list_audit_logs():
 
 @app.post("/api/v1/models/train", dependencies=[Depends(require_https), Depends(require_auth)])
 def train_model(req: TrainRequest):
-    samples_list = list(req.samples)
-    if not samples_list:
-        rows = db.fetch_all(
+    # Training inputs must come only from the canonical database after the
+    # Truth Engine has classified their chronology. Caller-supplied samples
+    # bypass source provenance and must never be accepted for model training.
+    if req.samples:
+        raise HTTPException(
+            status_code=422,
+            detail="Caller-supplied training samples are not accepted. Import records through the Truth Engine and train only from TRAINING_ELIGIBLE canonical rows.",
+        )
+
+    rows = db.fetch_all(
             "SELECT id, kickoff_epoch, home_team, away_team, ft_home, ft_away, competition "
             "FROM canonical_matches WHERE chronology_status = ? AND kickoff_epoch IS NOT NULL "
             "AND ft_home IS NOT NULL AND ft_away IS NOT NULL ORDER BY kickoff_epoch ASC",
             (CHRONO_TRAINING_ELIGIBLE,),
         )
-        samples_list = [
-            SamplePayload(
-                match_id=r["id"],
-                kickoff_epoch=int(r["kickoff_epoch"]),
-                home_team=r["home_team"],
-                away_team=r["away_team"],
-                home_goals=int(r["ft_home"]),
-                away_goals=int(r["ft_away"]),
-                league=r["competition"],
-            )
-            for r in rows
-        ]
+    samples_list = [
+        SamplePayload(
+            match_id=r["id"],
+            kickoff_epoch=int(r["kickoff_epoch"]),
+            home_team=r["home_team"],
+            away_team=r["away_team"],
+            home_goals=int(r["ft_home"]),
+            away_goals=int(r["ft_away"]),
+            league=r["competition"],
+        )
+        for r in rows
+    ]
 
     if len(samples_list) < 20:
         msg = f"At least 20 chronologically ordered eligible matches are required (found {len(samples_list)})."
