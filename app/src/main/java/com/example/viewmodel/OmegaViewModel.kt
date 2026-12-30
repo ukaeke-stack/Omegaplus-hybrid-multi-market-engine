@@ -1023,7 +1023,9 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
                     sourceProvenance = if (fixture.isLiveData) "Live Fixture (${fixture.providerSource})" else "Reference Seed",
                     creationTimestamp = now,
                     settlementStatus = "PENDING",
-                    trainingEligibility = fixture.isLiveData
+                    // A live fixture feed does not prove historical kickoff/result-publication chronology.
+                    // Keep app-generated predictions out of model-training eligibility until backend evidence validates them.
+                    trainingEligibility = false
                 )
             }
             dao.insertPredictions(entities)
