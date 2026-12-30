@@ -290,29 +290,35 @@ class TestEndToEndPipeline(unittest.TestCase):
         self.assertEqual(pred_dup["persisted_count"], 0)
 
         # 5. Reconcile match result (Arsenal 2 - 1 Chelsea)
-        self.client.post(
-            "/api/v1/datasets/ingest",
-            headers=self.headers,
-            json={
-                "source_name": "TruthTest",
-                "matches": [
-                    {
-                        "provider": "API-Football v3",
-                        "provider_match_id": "fx-upcoming-1",
-                        "competition": "Premier League",
-                        "season": "2026",
-                        "home_team": "Arsenal",
-                        "away_team": "Chelsea",
-                        "match_status": "FT",
-                        "kickoff_timestamp": "2026-05-01T15:00:00Z",
-                        "ft_home": 2,
-                        "ft_away": 1,
-                        "source_observation_timestamp": "2026-05-01T17:00:00Z",
-                        "result_availability_timestamp": "2026-05-01T17:02:00Z",
-                    }
-                ],
-            },
+        # Simulate a later result response observed by the trusted server provider adapter.
+        ingest_matches(
+            main_mod.db,
+            [
+                RawMatchInput(
+                    provider="API-Football v3",
+                    provider_match_id="fx-upcoming-1",
+                    competition="Premier League",
+                    season="2026",
+                    home_team="Arsenal",
+                    away_team="Chelsea",
+                    match_status="FT",
+                    kickoff_timestamp="2026-05-01T15:00:00Z",
+                    ft_home=2,
+                    ft_away=1,
+                    source_observation_timestamp="2026-05-01T17:00:00Z",
+                    result_availability_timestamp="2026-05-01T17:02:00Z",
+                )
+            ],
+            trusted_server_observation=True,
         )
+        evidence_events = main_mod.db.fetch_all(
+            "SELECT source_observation_timestamp, result_availability_timestamp, trusted_server_observation "
+            "FROM raw_import_events WHERE source_provider = ? AND source_record_id = ? ORDER BY retrieved_timestamp",
+            ("API-Football v3", "fx-upcoming-1"),
+        )
+        self.assertEqual(len(evidence_events), 2)
+        self.assertIsNone(evidence_events[0]["result_availability_timestamp"])
+        self.assertEqual(evidence_events[1]["result_availability_timestamp"], "2026-05-01T17:02:00Z")
 
         # 6. Automatic settlement pass & idempotency check
         s1 = self.client.post("/api/v1/settlements/run", headers=self.headers).json()
@@ -332,7 +338,7 @@ class TestEndToEndPipeline(unittest.TestCase):
         ov = self.client.get("/api/v1/admin/overview", headers=self.headers).json()
         self.assertEqual(ov["counts"]["raw_imported_records"], 84)
         self.assertEqual(ov["counts"]["validated_canonical_records"], 82)
-        self.assertEqual(ov["counts"]["chronologically_eligible_training_records"], 80)
+        self.assertEqual(ov["counts"]["chronologically_eligible_training_records"], 81)
         self.assertIsNotNone(ov["roi_pct"])
         self.assertEqual(ov["last_training"]["status"], "Champion")
 
