@@ -68,4 +68,4 @@ The champion/challenger registry fits Dixon-Coles rho only from the chronologica
 
 The 1X2 evaluation now scores home win, draw and away win as three mutually exclusive classes. Brier score is the three-class score normalized to a 0–1 range; log loss uses the probability assigned to the actual class; accuracy uses the highest-probability class; ECE is top-label calibration error. These metrics must not be interpreted as binary home-win-versus-not-home-win scores.
 
-The walk-forward report remains a separate expanding-window evaluation. A model is not production-validated merely because it trained or obtained a registry status; sample size, chronological evidence, out-of-sample metrics and promotion rules still apply.
+The walk-forward report remains a separate expanding-window evaluation. A model is not production-validated merely because it trained or obtained a registry status; sample size, chronological evidence, out-of-sample metrics and promotion rules still apply. Challenger promotion compares the incumbent and challenger on the same current chronological holdout; stored scores from different dataset versions are not compared directly.
