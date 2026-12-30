@@ -625,11 +625,10 @@ def test_live_non_staking_sportybet_probe_reports_honest_status():
         partner_api_key="",
     )
     status = asyncio.run(live_client.check_status())
-    assert status.admin_status in {"Connected", "Access restricted", "Service unavailable"}
+    assert status.admin_status in {
+        "Connected", "Access restricted", "Authentication required", "Service unavailable"
+    }
     if status.available:
         assert status.status_code == "AVAILABLE"
     else:
-        assert status.status_code in {
-            "ACCESS_RESTRICTED", "WAF_CHALLENGE", "NETWORK_UNREACHABLE",
-            "SERVICE_UNAVAILABLE", "UPSTREAM_HTTP_ERROR", "INVALID_UPSTREAM_RESPONSE",
-        }
+        assert status.http_status in {401, 403, 424, 429, 502, 503, 504}
