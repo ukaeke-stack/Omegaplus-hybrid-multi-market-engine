@@ -309,7 +309,8 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
                         scoreHome = fx.scoreHome,
                         scoreAway = fx.scoreAway,
                         venue = fx.venue,
-                        predictions = OmegaPredictionEngine.generatePredictions(fx.xGHome, fx.xGAway),
+                        // Fixture feeds do not include xG; do not manufacture predictions from defaults.
+                        predictions = emptyList(),
                         xGHome = fx.xGHome,
                         xGAway = fx.xGAway,
                         isLiveData = true,
@@ -1015,6 +1016,15 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun loadAiReport(fixture: Fixture) {
+        if (fixture.xGHome <= 0.0 || fixture.xGAway <= 0.0) {
+            _uiState.update {
+                it.copy(
+                    isAiLoading = false,
+                    aiReport = "Scouting report unavailable: this fixture feed does not provide verified expected-goal inputs. No xG estimate or market probabilities have been invented."
+                )
+            }
+            return
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(isAiLoading = true, aiReport = "") }
             val report = aiRepository.generateMatchScoutingReport(
