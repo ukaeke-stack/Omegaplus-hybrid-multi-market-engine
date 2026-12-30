@@ -827,16 +827,17 @@ def list_models():
 
 @app.get("/api/v1/models/catalog", dependencies=[Depends(require_https), Depends(require_auth)])
 def model_catalog():
+    # This catalogue describes production-ready families, not merely
+    # candidate artifacts that have completed a fitting pass.
     db_trained = db.fetch_all(
-        f"SELECT DISTINCT family FROM model_versions WHERE trained_flag = {db.bool_literal(True)}"
+        f"SELECT DISTINCT family FROM model_versions WHERE trained_flag = {db.bool_literal(True)} AND status = 'Champion'"
     )
     trained_families = {r["family"] for r in db_trained}
     for model in registry.list_models():
-        # The current production artifact uses Poisson goal rates with a
+        # The active production artifact uses Poisson goal rates with a
         # Dixon-Coles low-score adjustment. Elo ratings are retained as
-        # metadata but are not yet consumed by the prediction function, so
-        # do not report Dynamic Elo as an independently trained predictor.
-        if model.get("status") in {"Champion", "Challenger", "Archived"}:
+        # metadata but are not consumed by the production probability function.
+        if model.get("status") == "Champion":
             trained_families.update({"DixonColes", "Poisson"})
     return {
         "catalog": build_model_catalog_status(trained_families),
