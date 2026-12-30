@@ -55,3 +55,31 @@ def test_prediction_route_blocks_when_no_trained_champion_exists():
     finally:
         main_mod.app.dependency_overrides.clear()
         main_mod.app.dependency_overrides.update(previous)
+
+
+def test_training_route_rejects_caller_supplied_samples():
+    previous = dict(main_mod.app.dependency_overrides)
+    try:
+        client = _client()
+        response = client.post(
+            "/api/v1/models/train",
+            json={
+                "model_name": "Injected-Sample-Test",
+                "samples": [
+                    {
+                        "match_id": "invented-match",
+                        "kickoff_epoch": 1780000000,
+                        "home_team": "Arsenal",
+                        "away_team": "Chelsea",
+                        "home_goals": 2,
+                        "away_goals": 0,
+                        "league": "Premier League",
+                    }
+                ],
+            },
+        )
+        assert response.status_code == 422
+        assert "Caller-supplied training samples are not accepted" in response.json()["detail"]
+    finally:
+        main_mod.app.dependency_overrides.clear()
+        main_mod.app.dependency_overrides.update(previous)
