@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from app.ml_pipeline import (
     MatchSample,
@@ -57,6 +58,21 @@ class TestMlPipeline(unittest.TestCase):
         self.assertLessEqual(compute_brier(probs, outcomes), 1.0)
         self.assertGreater(compute_log_loss(probs, outcomes), 0.0)
         self.assertGreaterEqual(compute_ece(probs, outcomes), 0.0)
+
+    def test_registry_fits_rho_on_training_partition_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            reg = ModelRegistry(registry_dir=tmp)
+            with patch("app.ml_pipeline.fit_dixon_coles_rho", return_value=-0.07) as fit_rho:
+                artifact = reg.train_and_register(
+                    _synthetic_matches(100),
+                    model_name="No-Future-Rho-Leakage",
+                    rho=0.42,
+                )
+            fit_rho.assert_called_once()
+            fitted_rows = fit_rho.call_args.args[0]
+            self.assertEqual(len(fitted_rows), 70)
+            self.assertEqual(artifact.rho_dixon_coles, -0.07)
+            self.assertNotEqual(artifact.rho_dixon_coles, 0.42)
 
     def test_registry_train_and_rollback(self):
         with tempfile.TemporaryDirectory() as tmp:
