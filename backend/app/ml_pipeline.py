@@ -54,8 +54,8 @@ class ModelArtifact:
     league_avg_home_goals: float
     league_avg_away_goals: float
     # Competition-specific goal environment, fitted only on the training split.
-    league_goal_rates: Dict[str, Dict[str, float]] = field(default_factory=dict)
-    team_attack: Dict[str, float] = field(default_factory=dict)
+    league_goal_rates: Dict[str, Dict[str, float]]
+    team_attack: Dict[str, float]
     team_defense: Dict[str, float]
     team_elo: Dict[str, float]
     test_metrics: EvaluationReport
@@ -123,8 +123,6 @@ def fit_league_goal_baselines(train: List[MatchSample]) -> Dict[str, Dict[str, f
     grouped: Dict[str, Dict[str, List[int]]] = {}
     for match in train:
         key = match.league.strip()
-        if not key or key.casefold() == "unknown":
-            continue
         bucket = grouped.setdefault(key, {"home": [], "away": []})
         bucket["home"].append(match.home_goals)
         bucket["away"].append(match.away_goals)
@@ -494,6 +492,34 @@ def evaluate_artifact(artifact: ModelArtifact, samples: List[MatchSample]) -> Ev
     return evaluate_multiclass_probabilities(probability_rows, outcomes)
 
 
+
+def predict_expected_goals(
+    artifact: ModelArtifact,
+    competition: str,
+    home_team: str,
+    away_team: str,
+) -> Tuple[float, float]:
+    """Return competition-scoped goal rates; reject unsupported competitions."""
+    if not artifact.league_goal_rates:
+        # Compatibility only for pre-upgrade registry artifacts.
+        home_xg = artifact.league_avg_home_goals * artifact.team_attack.get(home_team, 1.0) * artifact.team_defense.get(away_team, 1.0)
+        away_xg = artifact.league_avg_away_goals * artifact.team_attack.get(away_team, 1.0) * artifact.team_defense.get(home_team, 1.0)
+        return max(0.25, home_xg), max(0.25, away_xg)
+
+    league_key = competition.strip().casefold()
+    baseline = next(
+        (rates for name, rates in artifact.league_goal_rates.items() if name.casefold() == league_key),
+        None,
+    )
+    if baseline is None:
+        raise ValueError(f"No trained goal baseline exists for competition: {competition}")
+    home_key = _team_key(competition, home_team)
+    away_key = _team_key(competition, away_team)
+    home_xg = baseline["home"] * artifact.team_attack.get(home_key, 1.0) * artifact.team_defense.get(away_key, 1.0)
+    away_xg = baseline["away"] * artifact.team_attack.get(away_key, 1.0) * artifact.team_defense.get(home_key, 1.0)
+    return max(0.25, home_xg), max(0.25, away_xg)
+
+
 def should_promote(champion: Optional[EvaluationReport], challenger: EvaluationReport, min_samples: int = 100) -> bool:
     """Require a meaningful unseen holdout before any production promotion."""
     if challenger.sample_size < min_samples:
@@ -579,6 +605,8 @@ class ModelRegistry:
         if not path.exists():
             return None
         raw = json.loads(path.read_text(encoding="utf-8"))
+        # Older registry artifacts predate competition-specific goal baselines.
+        raw.setdefault("league_goal_rates", {})
         raw["test_metrics"] = EvaluationReport(**raw["test_metrics"])
         return ModelArtifact(**raw)
 
