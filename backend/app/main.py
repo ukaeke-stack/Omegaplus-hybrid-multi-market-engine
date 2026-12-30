@@ -706,24 +706,28 @@ def dataset_status():
 # --- Multi-Market Predictions & Append-Only History Vault ---
 @app.post("/api/v1/predictions/generate", dependencies=[Depends(require_https), Depends(require_auth)])
 def generate_predictions(req: GeneratePredictionsRequest):
+    # Expected-goal overrides are deliberately rejected here. Accepting caller-supplied
+    # rates while labelling the result with a trained champion would misrepresent the
+    # model provenance; accepting them without a champion would publish an untrained
+    # baseline as though it were a production prediction.
+    if req.home_xg is not None or req.away_xg is not None:
+        raise HTTPException(
+            status_code=422,
+            detail="Caller-supplied expected goals are not accepted by the production prediction route. Expected goals must come from the active trained champion pipeline.",
+        )
+
     champ = registry.get_champion()
-    if req.home_xg is not None and req.away_xg is not None:
-        h_xg = req.home_xg
-        a_xg = req.away_xg
-        model_id = champ.model_name if champ else "Poisson-DixonColes-Baseline"
-        model_ver = champ.version_id if champ else "baseline-untrained"
-        rho = champ.rho_dixon_coles if champ else -0.11
-    elif champ is not None:
-        h_xg = max(0.25, champ.league_avg_home_goals * champ.team_attack.get(req.home_team, 1.0) * champ.team_defense.get(req.away_team, 1.0))
-        a_xg = max(0.25, champ.league_avg_away_goals * champ.team_attack.get(req.away_team, 1.0) * champ.team_defense.get(req.home_team, 1.0))
-        model_id = champ.model_name
-        model_ver = champ.version_id
-        rho = champ.rho_dixon_coles
-    else:
+    if champ is None:
         raise HTTPException(
             status_code=424,
-            detail="No trained champion model available and no explicit home_xg/away_xg provided.",
+            detail="No trained champion model is available. Prediction generation is blocked until a validated champion is promoted.",
         )
+
+    h_xg = max(0.25, champ.league_avg_home_goals * champ.team_attack.get(req.home_team, 1.0) * champ.team_defense.get(req.away_team, 1.0))
+    a_xg = max(0.25, champ.league_avg_away_goals * champ.team_attack.get(req.away_team, 1.0) * champ.team_defense.get(req.home_team, 1.0))
+    model_id = champ.model_name
+    model_ver = champ.version_id
+    rho = champ.rho_dixon_coles
 
     aux = AuxiliaryStatsInput(**req.aux.model_dump()) if req.aux else None
     preds, skipped = generate_multi_market_predictions(
