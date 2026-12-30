@@ -226,13 +226,19 @@ def fit_home_away_team_strengths(
         if baseline is None:
             continue
         weighted = []
+        home_matches_by_team: Dict[str, List[Tuple[MatchSample, float, str]]] = {}
+        away_matches_by_team: Dict[str, List[Tuple[MatchSample, float, str]]] = {}
         for match in matches:
             age_days = max(0.0, (latest_epoch - match.kickoff_epoch) / 86400.0)
             weight = math.exp(-math.log(2.0) * age_days / TEAM_FORM_HALF_LIFE_DAYS)
-            weighted.append((match, weight))
+            home_key = _team_key(match.league, match.home_team)
+            away_key = _team_key(match.league, match.away_team)
+            weighted.append((match, weight, home_key, away_key))
+            home_matches_by_team.setdefault(home_key, []).append((match, weight, away_key))
+            away_matches_by_team.setdefault(away_key, []).append((match, weight, home_key))
 
-        home_teams = {_team_key(match.league, match.home_team) for match in matches}
-        away_teams = {_team_key(match.league, match.away_team) for match in matches}
+        home_teams = set(home_matches_by_team)
+        away_teams = set(away_matches_by_team)
         ha = {team: 1.0 for team in home_teams}
         aa = {team: 1.0 for team in away_teams}
         hd = {team: 1.0 for team in home_teams}
@@ -249,33 +255,29 @@ def fit_home_away_team_strengths(
             return min(2.5, max(0.35, estimate))
 
         for _ in range(TEAM_STRENGTH_ITERATIONS):
-            for team in home_teams:
-                obs = []
-                for match, weight in weighted:
-                    if _team_key(match.league, match.home_team) == team:
-                        opponent = _team_key(match.league, match.away_team)
-                        obs.append((match.home_goals / max(0.25, baseline["home"] * ad[opponent]), weight))
+            for team, team_matches in home_matches_by_team.items():
+                obs = [
+                    (match.home_goals / max(0.25, baseline["home"] * ad[opponent]), weight)
+                    for match, weight, opponent in team_matches
+                ]
                 ha[team] = shrunk_ratio(obs)
-            for team in away_teams:
-                obs = []
-                for match, weight in weighted:
-                    if _team_key(match.league, match.away_team) == team:
-                        opponent = _team_key(match.league, match.home_team)
-                        obs.append((match.home_goals / max(0.25, baseline["home"] * ha[opponent]), weight))
+            for team, team_matches in away_matches_by_team.items():
+                obs = [
+                    (match.home_goals / max(0.25, baseline["home"] * ha[opponent]), weight)
+                    for match, weight, opponent in team_matches
+                ]
                 ad[team] = shrunk_ratio(obs)
-            for team in away_teams:
-                obs = []
-                for match, weight in weighted:
-                    if _team_key(match.league, match.away_team) == team:
-                        opponent = _team_key(match.league, match.home_team)
-                        obs.append((match.away_goals / max(0.25, baseline["away"] * hd[opponent]), weight))
+            for team, team_matches in away_matches_by_team.items():
+                obs = [
+                    (match.away_goals / max(0.25, baseline["away"] * hd[opponent]), weight)
+                    for match, weight, opponent in team_matches
+                ]
                 aa[team] = shrunk_ratio(obs)
-            for team in home_teams:
-                obs = []
-                for match, weight in weighted:
-                    if _team_key(match.league, match.home_team) == team:
-                        opponent = _team_key(match.league, match.away_team)
-                        obs.append((match.away_goals / max(0.25, baseline["away"] * aa[opponent]), weight))
+            for team, team_matches in home_matches_by_team.items():
+                obs = [
+                    (match.away_goals / max(0.25, baseline["away"] * aa[opponent]), weight)
+                    for match, weight, opponent in team_matches
+                ]
                 hd[team] = shrunk_ratio(obs)
 
         home_attack.update(ha)
