@@ -65,3 +65,23 @@ def test_accepts_model_fit_cutoff_at_or_before_forecast_generation():
         )],
     )
     assert report["windows"][0]["scored_forecasts"] == 1
+
+
+def test_rejects_result_timestamp_at_or_before_kickoff():
+    kickoff = datetime(2026, 1, 10, 15, 0, tzinfo=UTC)
+    invalid_outcome = HistoricalOver25Outcome(
+        match_id="match-1",
+        kickoff_utc=kickoff,
+        result_available_at_utc=kickoff,
+        over_2_5=True,
+    )
+
+    with pytest.raises(ValueError, match="strictly after kickoff"):
+        evaluate_over25_walk_forward(
+            [invalid_outcome],
+            [],
+            [EvaluationWindow(
+                start_utc=datetime(2026, 1, 10, 0, 0, tzinfo=UTC),
+                end_utc=datetime(2026, 1, 11, 0, 0, tzinfo=UTC),
+            )],
+        )
