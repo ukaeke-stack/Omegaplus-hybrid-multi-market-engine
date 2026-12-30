@@ -329,6 +329,59 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         viewModelScope.launch {
+            dao.observeSelectionBasket().collect { entities ->
+                val restored = entities.map { item ->
+                    val fixtureStatus = runCatching { FixtureStatus.valueOf(item.fixtureStatus) }
+                        .getOrDefault(FixtureStatus.UPCOMING)
+                    val predictionStatus = runCatching { PredictionStatus.valueOf(item.predictionStatus) }
+                        .getOrDefault(PredictionStatus.PENDING)
+                    val fixture = Fixture(
+                        id = item.fixtureId,
+                        competition = item.competition,
+                        homeTeam = Team(
+                            id = item.homeTeamId,
+                            name = item.homeTeamName,
+                            shortName = item.homeTeamShortName,
+                            logoUrl = item.homeTeamLogoUrl,
+                            leaguePosition = item.homeTeamLeaguePosition,
+                            form = item.homeTeamFormCsv.split(",").filter { it.isNotBlank() }
+                        ),
+                        awayTeam = Team(
+                            id = item.awayTeamId,
+                            name = item.awayTeamName,
+                            shortName = item.awayTeamShortName,
+                            logoUrl = item.awayTeamLogoUrl,
+                            leaguePosition = item.awayTeamLeaguePosition,
+                            form = item.awayTeamFormCsv.split(",").filter { it.isNotBlank() }
+                        ),
+                        kickoffTime = item.kickoffTime,
+                        dateString = item.dateString,
+                        status = fixtureStatus,
+                        scoreHome = item.scoreHome,
+                        scoreAway = item.scoreAway,
+                        venue = item.venue,
+                        predictions = emptyList(),
+                        xGHome = item.xGHome,
+                        xGAway = item.xGAway,
+                        isLiveData = item.isLiveData,
+                        providerSource = item.providerSource
+                    )
+                    val prediction = MarketPrediction(
+                        marketName = item.marketName,
+                        selection = item.selection,
+                        probability = item.probability,
+                        oddsDecimal = item.oddsDecimal,
+                        modelName = item.modelName,
+                        confidence = item.confidence,
+                        status = predictionStatus,
+                        settledResult = item.settledResult
+                    )
+                    Pair(fixture, prediction)
+                }
+                _uiState.update { it.copy(selectedPredictionsBasket = restored) }
+            }
+        }
+        viewModelScope.launch {
             dao.getAllCommands().collect { entities ->
                 val cmds = entities.map {
                     CommandExecution(it.id, it.commandText, it.parsedIntent, it.timestamp, it.status, it.resultsCount, it.summary)
@@ -1046,15 +1099,62 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun selectionBasketId(fixture: Fixture, prediction: MarketPrediction): String =
+        "${fixture.id}|${prediction.marketName}|${prediction.selection}"
+
+    private fun toSelectionBasketEntity(fixture: Fixture, prediction: MarketPrediction): SelectionBasketEntity {
+        return SelectionBasketEntity(
+            id = selectionBasketId(fixture, prediction),
+            fixtureId = fixture.id,
+            competition = fixture.competition,
+            homeTeamId = fixture.homeTeam.id,
+            homeTeamName = fixture.homeTeam.name,
+            homeTeamShortName = fixture.homeTeam.shortName,
+            homeTeamLogoUrl = fixture.homeTeam.logoUrl,
+            homeTeamLeaguePosition = fixture.homeTeam.leaguePosition,
+            homeTeamFormCsv = fixture.homeTeam.form.joinToString(","),
+            awayTeamId = fixture.awayTeam.id,
+            awayTeamName = fixture.awayTeam.name,
+            awayTeamShortName = fixture.awayTeam.shortName,
+            awayTeamLogoUrl = fixture.awayTeam.logoUrl,
+            awayTeamLeaguePosition = fixture.awayTeam.leaguePosition,
+            awayTeamFormCsv = fixture.awayTeam.form.joinToString(","),
+            kickoffTime = fixture.kickoffTime,
+            dateString = fixture.dateString,
+            fixtureStatus = fixture.status.name,
+            scoreHome = fixture.scoreHome,
+            scoreAway = fixture.scoreAway,
+            venue = fixture.venue,
+            xGHome = fixture.xGHome,
+            xGAway = fixture.xGAway,
+            isLiveData = fixture.isLiveData,
+            providerSource = fixture.providerSource,
+            marketName = prediction.marketName,
+            selection = prediction.selection,
+            probability = prediction.probability,
+            oddsDecimal = prediction.oddsDecimal,
+            modelName = prediction.modelName,
+            confidence = prediction.confidence,
+            predictionStatus = prediction.status.name,
+            settledResult = prediction.settledResult,
+            selectedAt = nowStr()
+        )
+    }
+
     fun togglePredictionSelection(fixture: Fixture, prediction: MarketPrediction) {
+        val itemId = selectionBasketId(fixture, prediction)
+        var wasSelected = false
         _uiState.update { state ->
             val currentBasket = state.selectedPredictionsBasket.toMutableList()
             val idx = currentBasket.indexOfFirst {
-                it.first.id == fixture.id &&
-                    it.second.marketName == prediction.marketName &&
-                    it.second.selection == prediction.selection
+                selectionBasketId(it.first, it.second) == itemId
             }
-            if (idx >= 0) currentBasket.removeAt(idx) else currentBasket.add(Pair(fixture, prediction))
+            if (idx >= 0) {
+                wasSelected = true
+                currentBasket.removeAt(idx)
+            } else {
+                currentBasket.add(Pair(fixture, prediction))
+            }
             state.copy(
                 selectedPredictionsBasket = currentBasket,
                 sportybetValidationPassed = false,
@@ -1063,18 +1163,29 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
                 sportybetLastError = ""
             )
         }
+        viewModelScope.launch {
+            if (wasSelected) dao.deleteSelectionBasketItem(itemId)
+            else dao.upsertSelectionBasketItem(toSelectionBasketEntity(fixture, prediction))
+        }
     }
 
     fun selectAllPredictions() {
-        _uiState.update { state ->
-            val all = state.fixtures.flatMap { fx -> fx.predictions.map { pred -> Pair(fx, pred) } }
-            state.copy(
+        val all = _uiState.value.fixtures
+            .flatMap { fx -> fx.predictions.map { pred -> Pair(fx, pred) } }
+            .distinctBy { selectionBasketId(it.first, it.second) }
+        _uiState.update {
+            it.copy(
                 selectedPredictionsBasket = all,
                 sportybetValidationPassed = false,
                 sportybetValidatedItems = emptyList(),
                 sportybetValidatedCombinedOdds = null,
                 sportybetLastError = ""
             )
+        }
+        viewModelScope.launch {
+            dao.replaceSelectionBasket(all.map { (fixture, prediction) ->
+                toSelectionBasketEntity(fixture, prediction)
+            })
         }
     }
 
@@ -1088,6 +1199,7 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
                 sportybetLastError = ""
             )
         }
+        viewModelScope.launch { dao.clearSelectionBasket() }
     }
 
     private fun buildSportyBetPayloads(basket: List<Pair<Fixture, MarketPrediction>>): List<SportyBetSelectionPayload> {
@@ -1192,6 +1304,7 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
                     timestamp = nowFormatted,
                     status = "Active SportyBet Code"
                 )
+                dao.clearSelectionBasket()
                 dao.insertBooking(
                     BookingEntity(
                         id = newCode.id,
