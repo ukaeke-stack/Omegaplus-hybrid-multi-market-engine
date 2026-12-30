@@ -315,12 +315,14 @@ class TestMlPipeline(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             reg = ModelRegistry(registry_dir=tmp)
             first = reg.train_and_register(
-                _synthetic_matches(800), model_name="Incumbent", walk_forward_folds=3
+                _synthetic_matches(800), model_name="Incumbent", walk_forward_folds=3,
+                walk_forward_report={"mean_brier": 0.20, "mean_log_loss": 0.90, "mean_ece": 0.10}
             )
             self.assertEqual(first.status, "Champion")
             with patch("app.ml_pipeline.evaluate_artifact", wraps=evaluate_artifact) as evaluate:
                 reg.train_and_register(
-                    _synthetic_matches(900), model_name="Challenger", walk_forward_folds=3
+                    _synthetic_matches(900), model_name="Challenger", walk_forward_folds=3,
+                    walk_forward_report={"mean_brier": 0.20, "mean_log_loss": 0.90, "mean_ece": 0.10}
                 )
             self.assertEqual(evaluate.call_count, 2)
             challenger_holdout = evaluate.call_args_list[0].args[1]
@@ -338,10 +340,24 @@ class TestMlPipeline(unittest.TestCase):
         self.assertFalse(catalog["Dynamic Elo"]["trained"])
 
     def test_promotion_requires_100_unseen_holdout_records(self):
-        small = SimpleNamespace(sample_size=99, brier_score=0.1, log_loss=0.2)
-        enough = SimpleNamespace(sample_size=100, brier_score=0.1, log_loss=0.2)
+        small = SimpleNamespace(sample_size=99, brier_score=0.1, log_loss=0.2, ece=0.05)
+        enough = SimpleNamespace(sample_size=100, brier_score=0.1, log_loss=0.2, ece=0.05)
+        weak = SimpleNamespace(sample_size=100, brier_score=0.40, log_loss=1.20, ece=0.30)
         self.assertFalse(should_promote(None, small))
         self.assertTrue(should_promote(None, enough))
+        self.assertFalse(should_promote(None, weak))
+
+    def test_registry_rejects_poor_walk_forward_quality_even_with_three_folds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            reg = ModelRegistry(registry_dir=tmp)
+            artifact = reg.train_and_register(
+                _synthetic_matches(800),
+                model_name="Poor-Walk-Forward-Quality",
+                walk_forward_folds=3,
+                walk_forward_report={"mean_brier": 0.40, "mean_log_loss": 1.20, "mean_ece": 0.30},
+            )
+            self.assertEqual(artifact.status, "Challenger")
+            self.assertIsNone(reg.get_champion())
 
     def test_registry_never_promotes_without_three_walk_forward_folds(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -358,11 +374,13 @@ class TestMlPipeline(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             reg = ModelRegistry(registry_dir=tmp)
             first = reg.train_and_register(
-                _synthetic_matches(800), model_name="Model-v1", walk_forward_folds=3
+                _synthetic_matches(800), model_name="Model-v1", walk_forward_folds=3,
+                walk_forward_report={"mean_brier": 0.20, "mean_log_loss": 0.90, "mean_ece": 0.10}
             )
             self.assertEqual(first.status, "Champion")
             second = reg.train_and_register(
-                _synthetic_matches(900), model_name="Model-v2", walk_forward_folds=3
+                _synthetic_matches(900), model_name="Model-v2", walk_forward_folds=3,
+                walk_forward_report={"mean_brier": 0.20, "mean_log_loss": 0.90, "mean_ece": 0.10}
             )
             self.assertIn(second.status, {"Champion", "Challenger"})
             self.assertTrue(reg.rollback_to(first.version_id))
