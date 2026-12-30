@@ -111,7 +111,15 @@ class ApiFootballClient(
                 "Backend HTTPS proxy URL is required. Android never calls API-Football directly."
             )
         }
-        val sb = StringBuilder("$cleanProxy/api/v1/proxy").append(path)
+        // Fixture requests use the typed backend adapter so every provider response
+        // is ingested into the canonical truth engine before Android receives it.
+        // The adapter preserves API-Football's response/paging envelope for this parser.
+        val route = if (path == "/fixtures") {
+            "$cleanProxy/api/v1/providers/api-football/fixtures"
+        } else {
+            "$cleanProxy/api/v1/proxy$path"
+        }
+        val sb = StringBuilder(route)
         if (query.isNotEmpty()) {
             sb.append("?")
             sb.append(
