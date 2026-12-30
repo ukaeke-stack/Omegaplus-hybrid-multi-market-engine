@@ -324,17 +324,16 @@ def fit_dixon_coles_rho(
 
 def walk_forward_evaluate(samples: List[MatchSample], folds: int = 3) -> dict:
     """Expanding-window walk-forward evaluation ensuring zero temporal leakage."""
-    ordered = sorted(samples, key=lambda m: m.kickoff_epoch)
-    n = len(ordered)
-    if n < 30 or folds < 2:
+    groups = _chronological_epoch_groups(samples)
+    if len(samples) < 30 or len(groups) < folds + 1 or folds < 2:
         return {"folds_executed": 0, "mean_brier": None, "mean_log_loss": None, "mean_ece": None}
-    chunk = n // (folds + 1)
+    chunk = len(groups) // (folds + 1)
     briers: List[float] = []
     losses: List[float] = []
     eces: List[float] = []
     for k in range(1, folds + 1):
-        tr = ordered[: k * chunk]
-        te = ordered[k * chunk : (k + 1) * chunk]
+        tr = [match for group in groups[: k * chunk] for match in group]
+        te = [match for group in groups[k * chunk : (k + 1) * chunk] for match in group]
         if not tr or not te:
             continue
         elo, att, dfn, avg_h, avg_a = fit_elo_and_poisson(tr)
@@ -392,27 +391,57 @@ def compute_roi_pct(payout_units: List[Optional[float]]) -> Optional[float]:
     return round((sum(valid) / len(valid)) * 100.0, 2)
 
 
+def _chronological_epoch_groups(samples: List[MatchSample]) -> List[List[MatchSample]]:
+    """Keep matches sharing a kickoff instant in one indivisible time group."""
+    ordered = sorted(samples, key=lambda match: (match.kickoff_epoch, match.match_id))
+    groups: List[List[MatchSample]] = []
+    for match in ordered:
+        if not groups or groups[-1][0].kickoff_epoch != match.kickoff_epoch:
+            groups.append([match])
+        else:
+            groups[-1].append(match)
+    return groups
+
+
+def _nearest_group_boundary(
+    groups: List[List[MatchSample]], target_count: float, minimum: int, maximum: int
+) -> int:
+    cumulative = []
+    total = 0
+    for group in groups:
+        total += len(group)
+        cumulative.append(total)
+    return min(
+        range(minimum, maximum + 1),
+        key=lambda boundary: abs(cumulative[boundary - 1] - target_count),
+    )
+
+
 def split_chronologically(
     samples: List[MatchSample], train_ratio: float = 0.70, val_ratio: float = 0.15
 ) -> Tuple[List[MatchSample], List[MatchSample], List[MatchSample]]:
-    ordered = sorted(samples, key=lambda m: m.kickoff_epoch)
-    n = len(ordered)
-    train_end = int(n * train_ratio)
-    val_end = int(n * (train_ratio + val_ratio))
-    return ordered[:train_end], ordered[train_end:val_end], ordered[val_end:]
+    """Split by kickoff groups so simultaneous fixtures cannot cross partitions."""
+    groups = _chronological_epoch_groups(samples)
+    if len(groups) < 3:
+        return [match for group in groups for match in group], [], []
+    train_end = _nearest_group_boundary(groups, len(samples) * train_ratio, 1, len(groups) - 2)
+    val_end = _nearest_group_boundary(
+        groups, len(samples) * (train_ratio + val_ratio), train_end + 1, len(groups) - 1
+    )
+    flatten = lambda selected: [match for group in selected for match in group]
+    return flatten(groups[:train_end]), flatten(groups[train_end:val_end]), flatten(groups[val_end:])
 
 
 def has_temporal_leakage(
     train: List[MatchSample], val: List[MatchSample], test: List[MatchSample]
 ) -> bool:
-    if train and val and max(m.kickoff_epoch for m in train) > min(m.kickoff_epoch for m in val):
+    if train and val and max(m.kickoff_epoch for m in train) >= min(m.kickoff_epoch for m in val):
         return True
-    if val and test and max(m.kickoff_epoch for m in val) > min(m.kickoff_epoch for m in test):
+    if val and test and max(m.kickoff_epoch for m in val) >= min(m.kickoff_epoch for m in test):
         return True
-    if train and test and max(m.kickoff_epoch for m in train) > min(m.kickoff_epoch for m in test):
+    if train and test and max(m.kickoff_epoch for m in train) >= min(m.kickoff_epoch for m in test):
         return True
     return False
-
 
 def poisson_pmf(k: int, lam: float) -> float:
     if lam <= 0.0:
