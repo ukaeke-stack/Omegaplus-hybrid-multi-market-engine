@@ -27,7 +27,9 @@ from typing import Any, List, Optional
 import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
+
+from omegaplus_engine.models.dixon_coles import dixon_coles_probabilities
 
 from .credentials import BackendCredentialVault, redact_secret
 from .db import OmegaDatabase
@@ -221,6 +223,12 @@ class AuxStatsPayload(BaseModel):
     sot_home_avg: Optional[float] = None
     sot_away_avg: Optional[float] = None
     sot_sample_count: int = 0
+
+
+class MultiMarketModelRequest(BaseModel):
+    home_expected_goals: float = Field(gt=0, le=100)
+    away_expected_goals: float = Field(gt=0, le=100)
+    rho: float = 0.0
 
 
 class GeneratePredictionsRequest(BaseModel):
@@ -956,6 +964,29 @@ def predict_match(req: PredictRequest):
         "p_home": round(p_home, 4),
         "p_draw": round(p_draw, 4),
         "p_away": round(p_away, 4),
+    }
+
+
+@app.post(
+    "/api/v1/engine/dixon-coles/multi-market",
+    dependencies=[Depends(require_https), Depends(require_auth)],
+)
+def engine_dixon_coles_multi_market(req: MultiMarketModelRequest):
+    """Run the consolidated statistical engine without claiming trained-model status."""
+    try:
+        result = dixon_coles_probabilities(
+            req.home_expected_goals,
+            req.away_expected_goals,
+            rho=req.rho,
+        )
+    except (ValueError, ArithmeticError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {
+        **result,
+        "engine_version": "consolidated-dixon-coles-v1",
+        "training_status": "statistical_component_not_trained",
+        "validation_status": "not_established_by_this_endpoint",
+        "data_source": "caller_supplied_expected_goals",
     }
 
 
