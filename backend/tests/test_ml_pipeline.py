@@ -17,6 +17,7 @@ from app.ml_pipeline import (
     has_temporal_leakage,
     predict_1x2_probs,
     split_chronologically,
+    should_promote,
 )
 
 
@@ -82,15 +83,16 @@ class TestMlPipeline(unittest.TestCase):
             reg = ModelRegistry(registry_dir=tmp)
             with patch("app.ml_pipeline.fit_dixon_coles_rho", return_value=-0.07) as fit_rho:
                 artifact = reg.train_and_register(
-                    _synthetic_matches(100),
+                    _synthetic_matches(800),
                     model_name="No-Future-Rho-Leakage",
                     rho=0.42,
                 )
             fit_rho.assert_called_once()
             fitted_rows = fit_rho.call_args.args[0]
-            self.assertEqual(len(fitted_rows), 70)
+            self.assertEqual(len(fitted_rows), 560)
             self.assertEqual(artifact.rho_dixon_coles, -0.07)
             self.assertNotEqual(artifact.rho_dixon_coles, 0.42)
+            self.assertEqual(artifact.status, "Challenger")
 
     def test_1x2_metrics_score_home_draw_and_away_as_three_classes(self):
         report = evaluate_multiclass_probabilities(
@@ -117,15 +119,19 @@ class TestMlPipeline(unittest.TestCase):
     def test_challenger_and_incumbent_use_identical_holdout(self):
         with tempfile.TemporaryDirectory() as tmp:
             reg = ModelRegistry(registry_dir=tmp)
-            first = reg.train_and_register(_synthetic_matches(100), model_name="Incumbent")
+            first = reg.train_and_register(
+                _synthetic_matches(800), model_name="Incumbent", walk_forward_folds=3
+            )
             self.assertEqual(first.status, "Champion")
             with patch("app.ml_pipeline.evaluate_artifact", wraps=evaluate_artifact) as evaluate:
-                reg.train_and_register(_synthetic_matches(120), model_name="Challenger")
+                reg.train_and_register(
+                    _synthetic_matches(900), model_name="Challenger", walk_forward_folds=3
+                )
             self.assertEqual(evaluate.call_count, 2)
             challenger_holdout = evaluate.call_args_list[0].args[1]
             incumbent_holdout = evaluate.call_args_list[1].args[1]
             self.assertEqual(challenger_holdout, incumbent_holdout)
-            self.assertEqual(len(challenger_holdout), 18)
+            self.assertEqual(len(challenger_holdout), 135)
 
     def test_hybrid_artifact_does_not_claim_dynamic_elo_prediction(self):
         catalog = {
@@ -136,12 +142,33 @@ class TestMlPipeline(unittest.TestCase):
         self.assertTrue(catalog["Dixon-Coles"]["trained"])
         self.assertFalse(catalog["Dynamic Elo"]["trained"])
 
+    def test_promotion_requires_100_unseen_holdout_records(self):
+        small = SimpleNamespace(sample_size=99, brier_score=0.1, log_loss=0.2)
+        enough = SimpleNamespace(sample_size=100, brier_score=0.1, log_loss=0.2)
+        self.assertFalse(should_promote(None, small))
+        self.assertTrue(should_promote(None, enough))
+
+    def test_registry_never_promotes_without_three_walk_forward_folds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            reg = ModelRegistry(registry_dir=tmp)
+            artifact = reg.train_and_register(
+                _synthetic_matches(800),
+                model_name="No-Walk-Forward-Evidence",
+                walk_forward_folds=2,
+            )
+            self.assertEqual(artifact.status, "Challenger")
+            self.assertIsNone(reg.get_champion())
+
     def test_registry_train_and_rollback(self):
         with tempfile.TemporaryDirectory() as tmp:
             reg = ModelRegistry(registry_dir=tmp)
-            first = reg.train_and_register(_synthetic_matches(100), model_name="Model-v1")
+            first = reg.train_and_register(
+                _synthetic_matches(800), model_name="Model-v1", walk_forward_folds=3
+            )
             self.assertEqual(first.status, "Champion")
-            second = reg.train_and_register(_synthetic_matches(120), model_name="Model-v2")
+            second = reg.train_and_register(
+                _synthetic_matches(900), model_name="Model-v2", walk_forward_folds=3
+            )
             self.assertIn(second.status, {"Champion", "Challenger"})
             self.assertTrue(reg.rollback_to(first.version_id))
             champ = reg.get_champion()
