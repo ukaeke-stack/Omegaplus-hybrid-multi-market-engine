@@ -898,6 +898,19 @@ def train_model(req: TrainRequest):
         raise HTTPException(status_code=400, detail=msg)
 
     samples = [MatchSample(**s.model_dump()) for s in samples_list]
+    distinct_kickoffs = len({sample.kickoff_epoch for sample in samples})
+    if distinct_kickoffs < 3:
+        msg = (
+            "At least three distinct kickoff-time groups are required to create "
+            "independent training, validation and test partitions."
+        )
+        registry.record_job(
+            f"job-{int(time.time() * 1000)}", req.model_name, "Insufficient Temporal Coverage",
+            len(samples), None, None, msg,
+        )
+        db.record_job("model_train", "INSUFFICIENT_TEMPORAL_COVERAGE", summary=msg)
+        raise HTTPException(status_code=400, detail=msg)
+
     # The registry owns the chronological split and fits rho on its
     # training partition. Do not fit this parameter on the full dataset here.
     wf = walk_forward_evaluate(samples, folds=3)
