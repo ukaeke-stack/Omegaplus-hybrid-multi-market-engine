@@ -32,6 +32,8 @@ services:
       # This does not bypass upstream WAF or claim partner authorization.
       - key: SPORTYBET_DIRECT_API_ENABLED
         value: "true"
+      - key: SPORTYBET_API_BASE_URL
+        value: https://www.sportybet.com
       - key: OMEGA_LOG_FORMAT
         value: json
 
