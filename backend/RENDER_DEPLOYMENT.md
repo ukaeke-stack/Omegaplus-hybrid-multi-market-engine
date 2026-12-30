@@ -87,3 +87,12 @@ The champion stores separate home/away scoring baselines for each competition. T
 Competition baselines use empirical-Bayes shrinkage toward the training-set scoring environment, with a 30-match prior weight. A competition is eligible for production prediction only after at least 30 chronologically eligible training matches exist for that competition. Unsupported or sparse competitions are rejected by manual prediction requests and skipped by scheduled generation; the engine does not silently substitute another competition's rates.
 
 Walk-forward and holdout scoring exclude competitions that do not meet the same 30-match evidence threshold. A walk-forward fold counts only when its supported holdout contains at least 30 matches; empty or tiny folds cannot satisfy the three-fold promotion gate. Older registry artifacts without competition-specific baselines remain readable through an explicit legacy compatibility path; newly trained artifacts use competition-scoped features.
+
+
+## Venue-specific, opponent-adjusted team form
+
+Newly trained artifacts also store four competition-scoped strengths: home attack, away attack, home defence and away defence. They are estimated from the training partition only, using alternating opponent-adjusted updates so a team's scoring is interpreted in the context of the opposition's defensive strength, and vice versa.
+
+Historical observations receive exponential time-decay with a 180-day half-life, while a five-match prior shrinks sparse team estimates toward neutral strength. Strength values are bounded to avoid unstable multipliers. These parameters are used in both Dixon-Coles fitting and production expected-goal calculation. The fitting implementation indexes matches by team to keep its repeated updates approximately linear in the number of training matches per iteration, rather than rescanning the entire league for every team.
+
+These are fitted statistical features, not proof of predictive performance. They must still pass the existing chronological holdout and walk-forward promotion gates. Legacy artifacts without these fields remain loadable and use the older aggregate-strength fallback.
