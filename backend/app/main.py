@@ -964,7 +964,16 @@ def train_model(req: TrainRequest):
     db.record_job(
         "model_train",
         artifact.status.upper(),
-        summary=f"Trained {artifact.version_id}: n={len(samples)}, Brier={artifact.test_metrics.brier_score}, LogLoss={artifact.test_metrics.log_loss}, rho={tuned_rho}",
+        summary=(
+            f"Candidate {artifact.version_id}: n={len(samples)}, "
+            f"holdout_n={artifact.test_metrics.sample_size}, "
+            f"Brier={artifact.test_metrics.brier_score}, "
+            f"LogLoss={artifact.test_metrics.log_loss}, "
+            f"walk_forward_folds={wf['folds_executed']}, "
+            f"walk_forward_brier={wf['mean_brier']}, "
+            f"status={artifact.status}; "
+            f"{'promoted after passing quality gates' if artifact.status == 'Champion' else 'retained as Challenger; champion promotion gates not met'}"
+        ),
         job_id=artifact.version_id,
     )
     return {
@@ -984,9 +993,25 @@ def train_model(req: TrainRequest):
             }
             for name, rates in artifact.league_goal_rates.items()
         },
+        "promotion_gate": {
+            "status": artifact.status,
+            "walk_forward_folds_required": 3,
+            "walk_forward_folds_passed": wf["folds_executed"],
+            "uniform_1x2_brier_reference": round(1.0 / 3.0, 4),
+            "uniform_1x2_log_loss_reference": round(__import__("math").log(3.0), 4),
+            "maximum_ece": 0.20,
+            "holdout_sample_count": artifact.test_metrics.sample_size,
+            "holdout_brier": artifact.test_metrics.brier_score,
+            "holdout_log_loss": artifact.test_metrics.log_loss,
+            "holdout_ece": artifact.test_metrics.ece,
+            "walk_forward_brier": wf["mean_brier"],
+            "walk_forward_log_loss": wf["mean_log_loss"],
+            "walk_forward_ece": wf["mean_ece"],
+        },
         "message": (
             f"Candidate trained on {artifact.train_size} matches and evaluated on "
             f"{artifact.test_metrics.sample_size} supported-competition holdout matches. "
+            f"{'It passed the promotion gates and is now Champion.' if artifact.status == 'Champion' else 'It remains a Challenger because the required walk-forward or holdout quality gates were not met.'} "
             f"Production predictions require at least 30 eligible training matches per competition."
         ),
     }
