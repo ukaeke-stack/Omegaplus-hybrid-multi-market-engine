@@ -17,6 +17,7 @@ Provides:
 from __future__ import annotations
 
 import asyncio
+import json
 import hmac
 import math
 import os
@@ -61,6 +62,7 @@ from .truth_engine import (
 )
 from .training_eligibility import canonical_row_is_trainable
 from .prediction_eligibility import validate_pre_match_fixture
+from .model_provenance import build_training_lineage, encode_training_lineage, prediction_provenance
 
 logger = get_logger("omegaplus.api")
 
@@ -748,6 +750,17 @@ def generate_predictions(req: GeneratePredictionsRequest):
     )
     if not valid:
         raise HTTPException(status_code=422, detail=reason)
+    model_row = db.fetch_one(
+        "SELECT notes FROM model_versions WHERE version_id = ?",
+        (champ.version_id,),
+    )
+    try:
+        trusted_provenance = prediction_provenance(
+            model_row.get("notes") if model_row else None,
+            source="Production Champion",
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=424, detail=str(exc)) from exc
 
     try:
         h_xg, a_xg = predict_expected_goals(
@@ -770,7 +783,7 @@ def generate_predictions(req: GeneratePredictionsRequest):
         away_xg=a_xg,
         model_id=model_id,
         model_version=model_ver,
-        data_provenance=req.data_provenance,
+        data_provenance=trusted_provenance,
         rho=rho,
         sample_count=req.sample_count,
         aux=aux,
@@ -930,6 +943,9 @@ def train_model(req: TrainRequest):
         db.record_job("model_train", "INSUFFICIENT_DATA", summary=msg)
         raise HTTPException(status_code=400, detail=msg)
 
+    training_lineage = build_training_lineage(
+        eligible_rows, training_cutoff_utc=training_cutoff_utc
+    )
     samples = [MatchSample(**s.model_dump()) for s in samples_list]
     distinct_kickoffs = len({sample.kickoff_epoch for sample in samples})
     if distinct_kickoffs < 3:
@@ -973,7 +989,10 @@ def train_model(req: TrainRequest):
             artifact.test_metrics.accuracy,
             None,
             artifact.trained_at_epoch,
-            f"rho={tuned_rho}, wf_folds={wf['folds_executed']}",
+            encode_training_lineage(
+                training_lineage, rho=tuned_rho,
+                walk_forward_folds=wf["folds_executed"],
+            ),
         ),
     )
     db.execute(
@@ -990,7 +1009,10 @@ def train_model(req: TrainRequest):
             artifact.test_metrics.ece,
             None,
             db.bool_param(artifact.status == "Champion"),
-            f"wf_mean_brier={wf['mean_brier']}, wf_mean_ll={wf['mean_log_loss']}",
+            encode_training_lineage(
+                training_lineage, rho=tuned_rho,
+                walk_forward_folds=wf["folds_executed"],
+            ),
             artifact.trained_at_epoch,
         ),
     )
@@ -1270,6 +1292,19 @@ async def _execute_admin_job(job_name: str) -> dict[str, Any]:
                 jid = db.record_job("generate_predictions", "SKIPPED", summary=msg)
                 return {"job_id": jid, "job_name": job_name, "status": "SKIPPED", "summary": msg}
             persisted_total = 0
+            model_row = db.fetch_one(
+                "SELECT notes FROM model_versions WHERE version_id = ?",
+                (champ.version_id,),
+            )
+            try:
+                trusted_provenance = prediction_provenance(
+                    model_row.get("notes") if model_row else None,
+                    source="Scheduled Production Champion",
+                )
+            except ValueError as exc:
+                msg = f"Skipped prediction generation: {exc}"
+                jid = db.record_job("generate_predictions", "BLOCKED", summary=msg)
+                return {"job_id": jid, "job_name": job_name, "status": "BLOCKED", "summary": msg}
             generated_at = datetime.now(timezone.utc)
             for m in upcoming:
                 valid, reason = validate_pre_match_fixture(
@@ -1302,7 +1337,7 @@ async def _execute_admin_job(job_name: str) -> dict[str, Any]:
                     away_xg=a_xg,
                     model_id=champ.model_name,
                     model_version=champ.version_id,
-                    data_provenance="Scheduled Cloud Job (Champion Model)",
+                    data_provenance=trusted_provenance,
                     sample_count=champ.train_size,
                     odds_home=m.get("odds_home"),
                     odds_draw=m.get("odds_draw"),
