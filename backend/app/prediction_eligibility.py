@@ -22,6 +22,9 @@ def validate_pre_match_fixture(
     *,
     generated_at_utc: datetime,
     requested_kickoff_timestamp: str | None = None,
+    requested_competition: str | None = None,
+    requested_home_team: str | None = None,
+    requested_away_team: str | None = None,
     model_trained_at_epoch: int | None = None,
 ) -> tuple[bool, str]:
     """Require a known upcoming fixture observed before kickoff and a prior model."""
@@ -45,6 +48,13 @@ def validate_pre_match_fixture(
         requested = _aware_utc(requested_kickoff_timestamp)
         if requested is None or requested != kickoff:
             return False, "Requested kickoff does not match the canonical fixture kickoff."
+    for field, requested_value in (
+        ("competition", requested_competition),
+        ("home_team", requested_home_team),
+        ("away_team", requested_away_team),
+    ):
+        if requested_value is not None and str(fixture.get(field) or "").strip().casefold() != requested_value.strip().casefold():
+            return False, f"Requested {field} does not match the canonical fixture."
     if isinstance(model_trained_at_epoch, bool) or not isinstance(model_trained_at_epoch, int):
         return False, "Champion model training timestamp is missing or invalid."
     if model_trained_at_epoch > int(generated.timestamp()):
