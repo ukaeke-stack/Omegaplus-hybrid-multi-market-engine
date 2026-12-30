@@ -93,6 +93,12 @@ data class OmegaUiState(
     val backendConfigPanelMessage: String = "",
     val isSubmittingBackendCredential: Boolean = false,
     val backendOverview: com.example.network.BackendAdminOverview? = null,
+    val isGeneratingBackendPredictions: Boolean = false,
+    val backendPredictionStatus: String = "",
+    val backendPredictionRows: List<org.json.JSONObject> = emptyList(),
+    val backendPredictionHistoryRows: List<org.json.JSONObject> = emptyList(),
+    val backendPredictionHistoryCount: Int = 0,
+    val isLoadingBackendPredictionHistory: Boolean = false,
     val isLoadingBackendOverview: Boolean = false,
     // Competition & Coverage stats
     val isSyncing: Boolean = false,
@@ -1467,6 +1473,98 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
             )
             _uiState.update { it.copy(adminStatusMessage = "Backend [$jobName] ${res.status}: ${res.summary}") }
             refreshBackendAdminOverview()
+        }
+    }
+
+
+    /**
+     * Generate only through the backend Truth Engine. API-Football's Android
+     * fixture key is translated to the canonical provider ID used at ingestion.
+     * Seed fixtures and unknown providers are deliberately rejected.
+     */
+    fun generateBackendPredictions(fixture: Fixture) {
+        viewModelScope.launch {
+            val source = fixture.providerSource
+            val providerId = fixture.id.removePrefix("af-fx-")
+            if (!source.contains("API-Football", ignoreCase = true) ||
+                fixture.id == providerId || providerId.isBlank() ||
+                !providerId.all { it.isDigit() }
+            ) {
+                _uiState.update {
+                    it.copy(backendPredictionStatus = "Rejected: this fixture has no verified API-Football canonical ID.")
+                }
+                return@launch
+            }
+            _uiState.update {
+                it.copy(isGeneratingBackendPredictions = true, backendPredictionStatus = "Requesting backend Champion predictions...")
+            }
+            try {
+                val baseUrl = credentialStore.getBackendProxyUrl()
+                val token = credentialStore.getBackendAuthToken()
+                val canonicalId = "cm-API-Football v3-$providerId"
+                val result = backendClient.generatePredictions(
+                    baseUrl = baseUrl,
+                    bearerToken = token,
+                    fixtureId = canonicalId,
+                    competition = fixture.competition,
+                    homeTeam = fixture.homeTeam.name,
+                    awayTeam = fixture.awayTeam.name,
+                    kickoffTimestamp = fixture.kickoffTime
+                )
+                _uiState.update {
+                    it.copy(
+                        isGeneratingBackendPredictions = false,
+                        backendPredictionStatus = result.message,
+                        backendPredictionRows = if (result.isSuccess) result.predictions else emptyList()
+                    )
+                }
+                dao.insertAuditLog(
+                    AuditLogEntity(
+                        id = "backend-pred-${System.currentTimeMillis()}",
+                        timestamp = nowStr(),
+                        category = "Backend Prediction",
+                        action = "Fixture $canonicalId: ${result.status}; returned ${result.predictions.size} market(s).",
+                        operator = "user",
+                        status = if (result.isSuccess) "Success" else "Rejected"
+                    )
+                )
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isGeneratingBackendPredictions = false,
+                        backendPredictionStatus = e.localizedMessage ?: "Backend prediction request failed."
+                    )
+                }
+            }
+        }
+    }
+
+    fun refreshBackendPredictionHistory(
+        date: String? = null,
+        competition: String? = null,
+        market: String? = null,
+        settlementStatus: String? = null,
+        limit: Int = 100
+    ) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingBackendPredictionHistory = true) }
+            val result = backendClient.fetchPredictionHistory(
+                baseUrl = credentialStore.getBackendProxyUrl(),
+                bearerToken = credentialStore.getBackendAuthToken(),
+                date = date,
+                competition = competition,
+                market = market,
+                settlementStatus = settlementStatus,
+                limit = limit
+            )
+            _uiState.update {
+                it.copy(
+                    isLoadingBackendPredictionHistory = false,
+                    backendPredictionHistoryRows = if (result.isSuccess) result.predictions else emptyList(),
+                    backendPredictionHistoryCount = if (result.isSuccess) result.count else 0,
+                    backendPredictionStatus = result.message
+                )
+            }
         }
     }
 
