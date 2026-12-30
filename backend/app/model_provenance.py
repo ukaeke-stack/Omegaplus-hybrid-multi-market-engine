@@ -46,6 +46,7 @@ def build_training_lineage(
         max_kickoff = kickoff if max_kickoff is None or kickoff > max_kickoff else max_kickoff
         canonical_rows.append(item)
 
+    canonical_rows.sort(key=lambda item: (item["kickoff_timestamp"], item["id"]))
     encoded = json.dumps(canonical_rows, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     cutoff = training_cutoff_utc.astimezone(timezone.utc)
     return {
@@ -79,7 +80,15 @@ def prediction_provenance(notes: str | None, *, source: str) -> str:
     digest = payload.get("dataset_sha256")
     count = payload.get("dataset_rows")
     cutoff = payload.get("training_cutoff_utc")
-    if not isinstance(digest, str) or len(digest) != 64 or not isinstance(count, int) or count < 1 or not isinstance(cutoff, str):
+    if (
+        not isinstance(digest, str)
+        or len(digest) != 64
+        or any(char not in "0123456789abcdef" for char in digest)
+        or isinstance(count, bool)
+        or not isinstance(count, int)
+        or count < 1
+        or not isinstance(cutoff, str)
+    ):
         raise ValueError("Champion model training lineage is incomplete; retraining is required.")
     return (
         f"{source}; training_dataset_sha256={digest}; "
