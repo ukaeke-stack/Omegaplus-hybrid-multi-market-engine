@@ -550,11 +550,12 @@ async def af_fixtures(
     date: Optional[str] = None,
     from_date: Optional[str] = Query(default=None, alias="from"),
     to_date: Optional[str] = Query(default=None, alias="to"),
+    page: int = Query(default=1, ge=1),
     ingest: bool = True,
 ):
     data, rem, lim = await _fetch_api_football_json(
         "fixtures",
-        {"league": league, "season": season, "date": date, "from": from_date, "to": to_date},
+        {"league": league, "season": season, "date": date, "from": from_date, "to": to_date, "page": page},
     )
     items = data.get("response") or []
     report = None
@@ -594,7 +595,7 @@ async def af_fixtures(
         # response. Public dataset-ingest requests cannot assert trusted chronology.
         rep = ingest_matches(db, raw_inputs, trusted_server_observation=True)
         report = rep.__dict__
-    return {"count": len(items), "rate_limit_remaining": rem, "rate_limit_limit": lim, "ingestion_report": report, "fixtures": items}
+    return {"count": len(items), "rate_limit_remaining": rem, "rate_limit_limit": lim, "ingestion_report": report, "fixtures": items, "response": items, "paging": data.get("paging") or {"current": 1, "total": 1}, "errors": data.get("errors") or {}}
 
 
 @app.get("/api/v1/providers/api-football/standings", dependencies=[Depends(require_https), Depends(require_auth)])
