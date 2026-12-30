@@ -1,8 +1,9 @@
 # Render Blueprint for OMEGAPLUS HYBRID Backend & PostgreSQL
 # Docs: https://render.com/docs/blueprint-spec
-# NOTE: Do NOT commit real secrets. Set CREDENTIAL_ENC_KEY in Render Dashboard
-# Free plans are preview-only: the database expires after 30 days and web filesystems are ephemeral.
-# using: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+# IMPORTANT: Free plans are preview-only: the database expires after 30 days
+# and the web filesystem is ephemeral. Do not treat this as production persistence.
+# Set CREDENTIAL_ENC_KEY in the Render Dashboard; never commit real secrets.
+# Generate with: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 
 services:
   - type: web
@@ -27,8 +28,11 @@ services:
         value: /data/registry
       - key: OMEGA_ALLOW_INSECURE_LOCAL
         value: "false"
+      # Free Render web services sleep; do not rely on an in-process scheduler.
+      # Use an authenticated external scheduler to POST /api/v1/admin/scheduler/tick.
+      # Enable the in-process loop only on an always-on service with persistent storage.
       - key: OMEGA_SCHEDULER_ENABLED
-        value: "true"
+        value: "false"
       # Restores the existing OMEGAPLUS direct SportyBet /api/ng/orders/share path.
       # This does not bypass upstream WAF or claim partner authorization.
       - key: SPORTYBET_DIRECT_API_ENABLED
