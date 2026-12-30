@@ -16,3 +16,24 @@ CREATE TABLE IF NOT EXISTS raw_import_events (
 
 CREATE INDEX IF NOT EXISTS idx_raw_import_events_record
     ON raw_import_events(source_provider, source_record_id, retrieved_timestamp);
+
+-- Older releases used weaker timestamp-presence checks. None of those rows
+-- can retain training eligibility without independently evidenced chronology.
+UPDATE canonical_matches
+SET chronology_status = 'STATISTICALLY_USABLE'
+WHERE chronology_status = 'TRAINING_ELIGIBLE';
+
+-- Preserve the first-seen legacy payload as an untrusted event. Historical
+-- result-availability evidence cannot be reconstructed from raw_imports.
+INSERT INTO raw_import_events (
+    id, source_provider, source_record_id, source_version, payload_json,
+    sha256_hash, retrieved_timestamp, source_observation_timestamp,
+    result_availability_timestamp, validation_status, validation_errors,
+    trusted_server_observation
+)
+SELECT
+    'legacy-' || id, source_provider, source_record_id, source_version,
+    payload_json, sha256_hash, retrieved_timestamp, source_observation_timestamp,
+    NULL, validation_status, validation_errors, FALSE
+FROM raw_imports
+ON CONFLICT (source_provider, source_record_id, sha256_hash) DO NOTHING;
