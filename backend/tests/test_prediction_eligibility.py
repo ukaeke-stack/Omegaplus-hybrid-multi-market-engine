@@ -11,6 +11,9 @@ class TestPreMatchPredictionEligibility(unittest.TestCase):
             "kickoff_timestamp": "2026-01-01T18:00:00Z",
             "source_observation_timestamp": "2026-01-01T10:00:00Z",
             "match_status": "NS",
+            "competition": "Premier League",
+            "home_team": "Arsenal",
+            "away_team": "Chelsea",
         }
         self.model_time = int((self.now - timedelta(days=5)).timestamp())
 
@@ -20,6 +23,9 @@ class TestPreMatchPredictionEligibility(unittest.TestCase):
         return validate_pre_match_fixture(
             row, generated_at_utc=self.now,
             requested_kickoff_timestamp=row["kickoff_timestamp"],
+            requested_competition=row["competition"],
+            requested_home_team=row["home_team"],
+            requested_away_team=row["away_team"],
             model_trained_at_epoch=self.model_time,
         )
 
@@ -50,6 +56,14 @@ class TestPreMatchPredictionEligibility(unittest.TestCase):
             requested_kickoff_timestamp="2026-01-02T18:00:00Z",
             model_trained_at_epoch=self.model_time,
         )[0])
+
+    def test_rejects_fixture_identity_mismatch(self):
+        for field, value in (
+            ("competition", "La Liga"),
+            ("home_team", "Manchester City"),
+            ("away_team", "Liverpool"),
+        ):
+            self.assertFalse(self.check(**{field: value})[0])
 
     def test_rejects_model_trained_after_generation(self):
         future_model = int((self.now + timedelta(seconds=1)).timestamp())
