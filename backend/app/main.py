@@ -197,7 +197,7 @@ class DatasetIngestRequest(BaseModel):
 
 
 class TrainRequest(BaseModel):
-    model_name: str = "Omega-Hybrid-Elo-DC"
+    model_name: str = "Omega-Poisson-DixonColes"
     samples: List[SamplePayload] = []
 
 
@@ -963,7 +963,18 @@ def train_model(req: TrainRequest):
         "ece": artifact.test_metrics.ece,
         "accuracy": artifact.test_metrics.accuracy,
         "walk_forward": wf,
-        "message": f"Trained on {artifact.train_size} matches, evaluated on {artifact.test_size} out-of-sample matches.",
+        "competition_baselines": {
+            name: {
+                "eligible_training_matches": rates.get("matches", 0),
+                "prediction_enabled": rates.get("matches", 0) >= 30,
+            }
+            for name, rates in artifact.league_goal_rates.items()
+        },
+        "message": (
+            f"Candidate trained on {artifact.train_size} matches and evaluated on "
+            f"{artifact.test_metrics.sample_size} supported-competition holdout matches. "
+            f"Production predictions require at least 30 eligible training matches per competition."
+        ),
     }
 
 
