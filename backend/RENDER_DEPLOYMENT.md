@@ -1,0 +1,39 @@
+# Render deployment and operations notes
+
+## Service layout
+
+- Docker web service: FastAPI backend from `backend/Dockerfile`.
+- PostgreSQL: persistent relational records for predictions, settlements, provider credentials, audit logs and bookings.
+- Health check: `/ready`.
+- The integrated Python engine package is copied into the image at `backend/omegaplus_engine/`.
+
+## Generated and user-supplied configuration
+
+Render generates `OMEGA_BACKEND_TOKEN` and `CREDENTIAL_ENC_KEY`. Keep both in Render's secret environment. Copy the generated backend token into the Android Admin Console together with the deployed HTTPS service URL.
+
+The API-Football key is entered through the app's backend credential flow and stored encrypted by the backend. Never put it in Android source, Gradle files, GitHub, or this Blueprint.
+
+SportyBet uses the existing non-staking public share-slip API flow from the prior OMEGAPLUS app. `SPORTYBET_PUBLIC_API_ENABLED=true` enables the flow; `SPORTYBET_API_BASE_URL` and `SPORTYBET_REGION` configure its base and region. The backend revalidates live fixture, market and outcome IDs before sending a share request. It does not log into a customer account, place wagers, or bypass WAF challenges. If SportyBet returns a challenge or restriction from Render's network, the app reports the upstream restriction and no code is fabricated.
+
+## Free preview limits
+
+The current Blueprint uses Free plans to avoid initiating paid resources without the owner's approval. This is suitable only for initial deployment smoke tests:
+
+- Free Render Postgres expires 30 days after creation and has no managed backups.
+- Free web services spin down after inactivity and have ephemeral filesystems.
+- The model registry directory at `/data/registry` is not durable on a Free web service.
+
+Before production use, upgrade the database and web service to suitable paid plans. Attach a persistent disk mounted at `/data` if model artifact files must survive deploys and restarts, or migrate model artifacts to durable object storage. Do not claim model artifacts are durable until that storage is configured and verified.
+
+## Deployment sequence
+
+1. Create the Render Blueprint from this repository and review the resources before applying.
+2. Deploy the backend and wait for `/ready` to report a healthy PostgreSQL connection and applied migrations.
+3. Copy the generated `OMEGA_BACKEND_TOKEN` from Render to the Android Admin Console; enter the deployed HTTPS backend URL.
+4. Enter the API-Football key in the app's backend credential setup and confirm the backend status probe.
+5. Check SportyBet status from the app. A reachable status is not a guarantee that every market is bookable; only current provider outcomes are eligible.
+6. Run the backend CI suite and a live, non-staking SportyBet check before enabling booking-code use.
+
+## Model and dataset truth
+
+The transferred engine source is present in the backend image, but copying code is not the same as completing its runtime integration or training a model. WFD data readiness must pass the source checksum, row-level licensing, date-precision and chronological evidence gates before rows are promoted to training. No midnight kickoff times or missing result-availability timestamps may be invented.
