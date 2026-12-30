@@ -44,7 +44,8 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 data class OmegaUiState(
-    val fixtures: List<Fixture> = OmegaRepository.initialFixtures,
+    // Only provider-returned fixtures appear in the operational prediction centre.
+    val fixtures: List<Fixture> = emptyList(),
     val selectedFixture: Fixture? = null,
     val searchQuery: String = "",
     val selectedCompetition: String = "All",
@@ -63,7 +64,7 @@ data class OmegaUiState(
     val pendingPredictionsCount: Int = 0,
     val settledPredictionsCount: Int = 0,
     val liveFixturesCount: Int = 0,
-    val seededFixturesCount: Int = OmegaRepository.initialFixtures.size,
+    val seededFixturesCount: Int = 0,
     val overallWinRate: Double? = null,
     val brierScoreAverage: Double? = null,
     val isCommandExecuting: Boolean = false,
@@ -316,14 +317,13 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
                         providerSource = fx.providerSource
                     )
                 }
-                val combined = liveFixtures + OmegaRepository.initialFixtures.map {
-                    it.copy(isLiveData = false, providerSource = "Reference Seed")
-                }
+                // Reference/demo fixtures are intentionally excluded from operational results.
+                // Showing fabricated dates and expected-goal values beside live fixtures is misleading.
                 _uiState.update {
                     it.copy(
-                        fixtures = combined,
+                        fixtures = liveFixtures,
                         liveFixturesCount = liveFixtures.size,
-                        seededFixturesCount = OmegaRepository.initialFixtures.size
+                        seededFixturesCount = 0
                     )
                 }
             }
