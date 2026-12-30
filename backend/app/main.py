@@ -1048,7 +1048,7 @@ def admin_overview():
     recent_jobs = db.fetch_all("SELECT * FROM background_jobs ORDER BY started_at_epoch DESC LIMIT 15")
     recent_errors = db.fetch_all("SELECT * FROM audit_logs WHERE status IN ('error', 'warn') ORDER BY timestamp_epoch DESC LIMIT 15")
     db_trained = db.fetch_all(
-        f"SELECT DISTINCT family FROM model_versions WHERE trained_flag = {db.bool_literal(True)}"
+        f"SELECT DISTINCT family FROM model_versions WHERE trained_flag = {db.bool_literal(True)} AND status = 'Champion'"
     )
     trained_families = {r["family"] for r in db_trained}
     return {
@@ -1239,7 +1239,7 @@ async def _execute_admin_job(job_name: str) -> dict[str, Any]:
             msg = f"Skipped auto-retrain: need >=30 chronologically eligible matches (found {eligible})."
             jid = db.record_job("evaluate_retrain", "INSUFFICIENT_DATA", summary=msg)
             return {"job_id": jid, "job_name": job_name, "status": "INSUFFICIENT_DATA", "summary": msg}
-        res = train_model(TrainRequest(model_name="Omega-Auto-Elo-DC"))
+        res = train_model(TrainRequest(model_name="Omega-Auto-Poisson-DixonColes"))
         return {"job_id": res["job_id"], "job_name": job_name, "status": res["status"], "summary": res["message"], "details": res}
     finally:
         db.release_lock(f"lock_{job_name}", owner)
