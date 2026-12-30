@@ -17,7 +17,7 @@ import org.robolectric.annotation.Config
  * Automated Android security tests verifying the API-Football backend-only architecture.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [35])
 class OmegaApiKeySecurityTest {
 
     @Test
