@@ -2,7 +2,8 @@
 # Docs: https://render.com/docs/blueprint-spec
 # IMPORTANT: Free plans are preview-only: the database expires after 30 days
 # and the web filesystem is ephemeral. Do not treat this as production persistence.
-# Set CREDENTIAL_ENC_KEY in the Render Dashboard; never commit real secrets.
+# Set CREDENTIAL_ENC_KEY and DATABASE_URL in the Render Dashboard; never commit real secrets.
+# DATABASE_URL must point to the dedicated Neon database `omegaplus_hybrid`.
 # Generate with: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 
 services:
@@ -21,9 +22,7 @@ services:
       - key: CREDENTIAL_ENC_KEY
         sync: false
       - key: DATABASE_URL
-        fromDatabase:
-          name: omegaplus-postgres
-          property: connectionString
+        sync: false
       - key: OMEGA_REGISTRY_DIR
         value: /data/registry
       - key: OMEGA_ALLOW_INSECURE_LOCAL
@@ -42,10 +41,3 @@ services:
       - key: OMEGA_LOG_FORMAT
         value: json
 
-databases:
-  - name: omegaplus-postgres
-    plan: free
-    region: frankfurt
-    databaseName: omegaplus
-    user: omegaplus_user
-    postgresMajorVersion: "16"
