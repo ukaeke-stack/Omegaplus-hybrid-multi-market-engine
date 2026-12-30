@@ -28,6 +28,10 @@ class TestModelProvenance(unittest.TestCase):
         self.assertEqual(first["dataset_sha256"], same["dataset_sha256"])
         self.assertNotEqual(first["dataset_sha256"], build_training_lineage(changed, training_cutoff_utc=self.cutoff)["dataset_sha256"])
         self.assertEqual(first["dataset_rows"], 1)
+        second_row = dict(self.rows[0], id="m-2", kickoff_timestamp="2025-12-02T12:00:00Z")
+        forward = build_training_lineage([self.rows[0], second_row], training_cutoff_utc=self.cutoff)
+        reverse = build_training_lineage([second_row, self.rows[0]], training_cutoff_utc=self.cutoff)
+        self.assertEqual(forward["dataset_sha256"], reverse["dataset_sha256"])
 
     def test_prediction_provenance_requires_valid_training_lineage(self):
         lineage = build_training_lineage(self.rows, training_cutoff_utc=self.cutoff)
