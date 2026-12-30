@@ -41,3 +41,20 @@ def test_dixon_coles_multi_market_endpoint_rejects_invalid_rates():
     finally:
         main_mod.app.dependency_overrides.clear()
         main_mod.app.dependency_overrides.update(previous)
+
+
+def test_dixon_coles_multi_market_endpoint_rejects_rho_that_creates_negative_tau():
+    previous = dict(main_mod.app.dependency_overrides)
+    main_mod.app.dependency_overrides[main_mod.require_auth] = lambda: None
+    main_mod.app.dependency_overrides[main_mod.require_https] = lambda: None
+    try:
+        client = TestClient(main_mod.app)
+        response = client.post(
+            "/api/v1/engine/dixon-coles/multi-market",
+            json={"home_expected_goals": 1.0, "away_expected_goals": 1.0, "rho": 2.0},
+        )
+        assert response.status_code == 422
+        assert "negative low-score adjustment" in response.json()["detail"]
+    finally:
+        main_mod.app.dependency_overrides.clear()
+        main_mod.app.dependency_overrides.update(previous)
