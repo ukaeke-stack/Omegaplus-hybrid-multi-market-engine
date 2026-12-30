@@ -177,6 +177,30 @@ def ingest_matches(
         sha_hash = hashlib.sha256(raw_payload.encode("utf-8")).hexdigest()
         raw_id = f"raw-{rec.provider}-{rec.provider_match_id}"
         valid, chrono_status, kickoff_epoch, errors = validate_and_classify(rec)
+
+        # Keep every distinct provider observation, including later result updates.
+        # raw_imports remains the first-seen immutable record; this event ledger
+        # preserves the full append-only evidence sequence for audit/replay.
+        raw_event_id = f"raw-event-{rec.provider}-{rec.provider_match_id}-{sha_hash[:16]}"
+        db.execute(
+            "INSERT INTO raw_import_events (id, source_provider, source_record_id, source_version, payload_json, sha256_hash, retrieved_timestamp, source_observation_timestamp, result_availability_timestamp, validation_status, validation_errors, trusted_server_observation) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT (source_provider, source_record_id, sha256_hash) DO NOTHING",
+            (
+                raw_event_id,
+                rec.provider,
+                rec.provider_match_id,
+                rec.source_version,
+                raw_payload,
+                sha_hash,
+                retrieved_ts,
+                rec.source_observation_timestamp,
+                rec.result_availability_timestamp,
+                STATUS_VALIDATED if valid else STATUS_REJECTED,
+                ",".join(errors),
+                db.bool_param(trusted_server_observation),
+            ),
+        )
         if valid and chrono_status == CHRONO_TRAINING_ELIGIBLE and not trusted_server_observation:
             chrono_status = CHRONO_STATISTICALLY_USABLE
 
