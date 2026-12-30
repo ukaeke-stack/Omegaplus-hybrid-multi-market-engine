@@ -594,7 +594,7 @@ async def af_fixtures(
         # response. Public dataset-ingest requests cannot assert trusted chronology.
         rep = ingest_matches(db, raw_inputs, trusted_server_observation=True)
         report = rep.__dict__
-    return {"count": len(items), "rate_limit_remaining": rem, "rate_limit_limit": lim, "ingestion_report": report, "fixtures": items}
+    return {"count": len(items), "rate_limit_remaining": rem, "rate_limit_limit": lim, "ingestion_report": report, "fixtures": items, "response": items, "paging": data.get("paging") or {"current": 1, "total": 1}, "errors": data.get("errors") or {}}
 
 
 @app.get("/api/v1/providers/api-football/standings", dependencies=[Depends(require_https), Depends(require_auth)])
