@@ -78,3 +78,12 @@ A fitted candidate is not automatically a production champion. Promotion require
 The current fitted production predictor is a Poisson goal-rate model with a Dixon-Coles low-score adjustment. Elo ratings are currently retained as metadata and are not used in the production probability calculation; the artifact family is therefore labelled `Poisson-DixonColes`, not Hybrid Elo. This is an explicit capability boundary, not a claim that the Elo predictor is complete.
 
 The authenticated model catalogue marks a family as production-trained only when it has an active Champion artifact. A Challenger may have completed fitting and evaluation, but it is not reported as a production-ready family. The current catalogue therefore does not mark Dynamic Elo as trained because Elo is not yet part of the production probability calculation.
+
+
+## Competition-specific prediction readiness
+
+The champion stores separate home/away scoring baselines for each competition. Team attack and defence strengths are keyed by both competition and team, preventing a club's record in one competition from leaking into another competition's model features.
+
+Competition baselines use empirical-Bayes shrinkage toward the training-set scoring environment, with a 30-match prior weight. A competition is eligible for production prediction only after at least 30 chronologically eligible training matches exist for that competition. Unsupported or sparse competitions are rejected by manual prediction requests and skipped by scheduled generation; the engine does not silently substitute another competition's rates.
+
+Walk-forward and holdout scoring exclude competitions that do not meet the same 30-match evidence threshold. Older registry artifacts without competition-specific baselines remain readable through an explicit legacy compatibility path; newly trained artifacts use competition-scoped features.
