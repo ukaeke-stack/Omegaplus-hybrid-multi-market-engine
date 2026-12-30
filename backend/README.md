@@ -7,11 +7,23 @@
 ```env
 OMEGA_BACKEND_TOKEN=<strong-random-admin-bearer-token>
 CREDENTIAL_ENC_KEY=<python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())">
-API_FOOTBALL_KEY=<optional-server-env-fallback-if-not-uploaded-via-admin-endpoint>
+# API_FOOTBALL_KEY is optional fallback only; prefer the encrypted credential vault endpoint.
 DATABASE_URL=postgresql://omega:omega@postgres:5432/omegaplus
 OMEGA_REGISTRY_DIR=/data/registry
 OMEGA_ALLOW_INSECURE_LOCAL=false
 ```
+
+## Provider credential setup
+
+API-Football access is required for live fixture and result synchronization. The preferred setup is to deploy the backend, then submit the provider key through the authenticated HTTPS credential-vault endpoint below. Do not put the provider key in the Android APK, GitHub, or chat. The vault encrypts it with `CREDENTIAL_ENC_KEY` (or stores it in Google Secret Manager when explicitly configured). `API_FOOTBALL_KEY` is supported only as an optional server-side fallback; the legacy `APIFOOTBALL_KEY` spelling remains accepted for compatibility. If using the fallback, configure it only in the hosting provider secret settings.
+
+`CREDENTIAL_ENC_KEY` is required for Fernet vault storage. Generate it locally with:
+
+```bash
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+
+Keep this encryption key private and stable: changing it makes previously encrypted credentials unreadable unless the credential is re-entered.
 
 ## Admin Credential Vault Endpoints (HTTPS + Bearer Auth Required)
 - `POST /api/v1/admin/providers/api-football/credentials` — Validates, encrypts with Fernet (`CREDENTIAL_ENC_KEY`), probes API-Football `/status`, stores ciphertext only, and returns redacted status JSON (never echoes the plaintext key).
