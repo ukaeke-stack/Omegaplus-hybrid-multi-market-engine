@@ -111,6 +111,57 @@ class TestEndToEndPipeline(unittest.TestCase):
         self.assertEqual(report["training_eligible"], 0)
         self.assertEqual(report["statistically_usable"], 1)
 
+        # An untrusted upload also cannot attach a fabricated result to a
+        # fixture previously observed by the trusted provider adapter.
+        ingest_matches(
+            main_mod.db,
+            [
+                RawMatchInput(
+                    provider="API-Football v3",
+                    provider_match_id="trusted-upcoming-1",
+                    competition="Premier League",
+                    season="2026",
+                    home_team="Liverpool",
+                    away_team="Arsenal",
+                    match_status="NS",
+                    kickoff_timestamp="2026-06-02T15:00:00Z",
+                    source_observation_timestamp="2026-06-01T10:00:00Z",
+                )
+            ],
+            trusted_server_observation=True,
+        )
+        forged_update = self.client.post(
+            "/api/v1/datasets/ingest",
+            headers=self.headers,
+            json={
+                "source_name": "UntrustedUpload",
+                "matches": [
+                    {
+                        "provider": "API-Football v3",
+                        "provider_match_id": "trusted-upcoming-1",
+                        "competition": "Premier League",
+                        "season": "2026",
+                        "home_team": "Liverpool",
+                        "away_team": "Arsenal",
+                        "match_status": "FT",
+                        "kickoff_timestamp": "2026-06-02T15:00:00Z",
+                        "ft_home": 9,
+                        "ft_away": 0,
+                        "source_observation_timestamp": "2026-06-02T18:00:00Z",
+                        "result_availability_timestamp": "2026-06-02T18:01:00Z",
+                    }
+                ],
+            },
+        )
+        self.assertEqual(forged_update.status_code, 200)
+        self.assertEqual(forged_update.json()["duplicate_count"], 1)
+        canonical = main_mod.db.fetch_one(
+            "SELECT ft_home, ft_away FROM canonical_matches WHERE provider = ? AND provider_match_id = ?",
+            ("API-Football v3", "trusted-upcoming-1"),
+        )
+        self.assertIsNone(canonical["ft_home"])
+        self.assertIsNone(canonical["ft_away"])
+
         train_response = self.client.post(
             "/api/v1/models/train",
             headers=self.headers,
