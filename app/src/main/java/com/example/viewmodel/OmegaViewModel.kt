@@ -1508,7 +1508,8 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
                     fixtureId = canonicalId,
                     competition = fixture.competition,
                     homeTeam = fixture.homeTeam.name,
-                    awayTeam = fixture.awayTeam.name
+                    awayTeam = fixture.awayTeam.name,
+                    kickoffTimestamp = fixture.kickoffTime
                 )
                 _uiState.update {
                     it.copy(
