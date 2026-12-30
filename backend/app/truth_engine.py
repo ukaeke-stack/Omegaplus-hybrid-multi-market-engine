@@ -157,7 +157,18 @@ def validate_and_classify(item: RawMatchInput) -> tuple[bool, str, Optional[int]
     return True, CHRONO_IMPORTED_ONLY, kickoff_epoch, []
 
 
-def ingest_matches(db: OmegaDatabase, records: list[RawMatchInput]) -> IngestionReport:
+def ingest_matches(
+    db: OmegaDatabase,
+    records: list[RawMatchInput],
+    *,
+    trusted_server_observation: bool = False,
+) -> IngestionReport:
+    """Ingest records; only server-observed provider snapshots may qualify for training.
+
+    Public dataset-ingest callers can submit timestamps and provenance strings, but
+    those claims are not independent evidence. The API-Football server adapter is
+    the only current caller permitted to assert its own observation chronology.
+    """
     report = IngestionReport(raw_received=len(records))
     retrieved_ts = _now_iso()
 
@@ -166,6 +177,8 @@ def ingest_matches(db: OmegaDatabase, records: list[RawMatchInput]) -> Ingestion
         sha_hash = hashlib.sha256(raw_payload.encode("utf-8")).hexdigest()
         raw_id = f"raw-{rec.provider}-{rec.provider_match_id}"
         valid, chrono_status, kickoff_epoch, errors = validate_and_classify(rec)
+        if valid and chrono_status == CHRONO_TRAINING_ELIGIBLE and not trusted_server_observation:
+            chrono_status = CHRONO_STATISTICALLY_USABLE
 
         existing_raw = db.fetch_one(
             "SELECT id, sha256_hash FROM raw_imports WHERE source_provider = ? AND source_record_id = ?",
@@ -217,6 +230,8 @@ def ingest_matches(db: OmegaDatabase, records: list[RawMatchInput]) -> Ingestion
                     }
                 )
                 _, updated_chrono_status, _, _ = validate_and_classify(effective_rec)
+                if updated_chrono_status == CHRONO_TRAINING_ELIGIBLE and not trusted_server_observation:
+                    updated_chrono_status = CHRONO_STATISTICALLY_USABLE
                 db.execute(
                     "UPDATE canonical_matches SET match_status = ?, ft_home = ?, ft_away = ?, ht_home = ?, ht_away = ?, "
                     "corners_home = ?, corners_away = ?, cards_home = ?, cards_away = ?, shots_home = ?, shots_away = ?, "
