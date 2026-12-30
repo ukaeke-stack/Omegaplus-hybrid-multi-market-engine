@@ -119,6 +119,60 @@ class TestEndToEndPipeline(unittest.TestCase):
         self.assertEqual(train_response.status_code, 400)
         self.assertIn("At least 20 chronologically ordered eligible matches", train_response.json()["detail"])
 
+    def test_003_migration_downgrades_legacy_rows_once_and_backfills_raw_events(self):
+        main_mod.db.execute(
+            "INSERT INTO raw_imports (id, source_provider, source_record_id, source_version, payload_json, sha256_hash, retrieved_timestamp, source_observation_timestamp, validation_status, validation_errors) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                "raw-legacy-1", "LegacyProvider", "legacy-1", "1.0", "{}",
+                "legacy-hash-1", "2025-01-01T20:00:00Z", "2025-01-01T18:00:00Z",
+                "VALIDATED", "",
+            ),
+        )
+        main_mod.db.execute(
+            "INSERT INTO canonical_matches (id, provider, provider_match_id, fingerprint, competition, season, home_team, away_team, kickoff_timestamp, kickoff_epoch, match_status, ft_home, ft_away, retrieved_timestamp, validation_status, chronology_status, data_provenance) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                "cm-legacy-1", "LegacyProvider", "legacy-1", "home__vs__away__2025-01-01",
+                "Test League", "2025", "Home", "Away", "2025-01-01T15:00:00Z",
+                1735743600, "FT", 2, 1, "2025-01-01T20:00:00Z",
+                "VALIDATED", "TRAINING_ELIGIBLE", "legacy import",
+            ),
+        )
+        main_mod.db.execute(
+            "DELETE FROM schema_migrations WHERE version = ?",
+            ("003_raw_import_events",),
+        )
+
+        self.assertTrue(main_mod.db.run_migrations())
+        migrated = main_mod.db.fetch_one(
+            "SELECT chronology_status FROM canonical_matches WHERE id = ?",
+            ("cm-legacy-1",),
+        )
+        self.assertEqual(migrated["chronology_status"], "STATISTICALLY_USABLE")
+        legacy_event = main_mod.db.fetch_one(
+            "SELECT result_availability_timestamp, trusted_server_observation FROM raw_import_events WHERE source_provider = ? AND source_record_id = ?",
+            ("LegacyProvider", "legacy-1"),
+        )
+        self.assertIsNone(legacy_event["result_availability_timestamp"])
+        self.assertEqual(legacy_event["trusted_server_observation"], 0)
+
+        main_mod.db.execute(
+            "INSERT INTO canonical_matches (id, provider, provider_match_id, fingerprint, competition, season, home_team, away_team, match_status, retrieved_timestamp, validation_status, chronology_status, data_provenance) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                "cm-new-eligible", "TrustedProvider", "new-eligible", "new-fingerprint",
+                "Test League", "2026", "Home", "Away", "FT", "2026-06-01T18:00:00Z",
+                "VALIDATED", "TRAINING_ELIGIBLE", "trusted server observation",
+            ),
+        )
+        self.assertTrue(main_mod.db.run_migrations())
+        still_eligible = main_mod.db.fetch_one(
+            "SELECT chronology_status FROM canonical_matches WHERE id = ?",
+            ("cm-new-eligible",),
+        )
+        self.assertEqual(still_eligible["chronology_status"], "TRAINING_ELIGIBLE")
+
     def test_full_lifecycle_ingest_predict_settle_train_and_admin_overview(self):
         # 1. Ingest 80 synthetic historical matches (only inside temp test DB!)
         #    so the 15% chronological holdout (12 matches) meets min_samples=10
