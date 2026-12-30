@@ -346,6 +346,10 @@ class OmegaDatabase:
                             ("002_sportybet_bookings.sql", "002_sportybet_bookings"),
                             ("003_raw_import_events.sql", "003_raw_import_events"),
                         ):
+                            if ver != "001_initial_schema":
+                                cur.execute("SELECT 1 FROM schema_migrations WHERE version = %s", (ver,))
+                                if cur.fetchone() is not None:
+                                    continue
                             ddl = (migrations_dir / fname).read_text(encoding="utf-8")
                             cur.execute(ddl)
                             cur.execute(
@@ -355,10 +359,28 @@ class OmegaDatabase:
             else:
                 with self.connect() as conn:
                     conn.executescript(_SQLITE_SCHEMA)
-                    for ver in ("001_initial_schema", "002_sportybet_bookings", "003_raw_import_events"):
+                    for ver in ("001_initial_schema", "002_sportybet_bookings"):
                         conn.execute(
                             "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)",
                             (ver, _now_iso()),
+                        )
+                    migration_003_applied = conn.execute(
+                        "SELECT 1 FROM schema_migrations WHERE version = ?",
+                        ("003_raw_import_events",),
+                    ).fetchone()
+                    if migration_003_applied is None:
+                        conn.execute(
+                            "UPDATE canonical_matches SET chronology_status = 'STATISTICALLY_USABLE' "
+                            "WHERE chronology_status = 'TRAINING_ELIGIBLE'"
+                        )
+                        conn.execute(
+                            "INSERT INTO raw_import_events (id, source_provider, source_record_id, source_version, payload_json, sha256_hash, retrieved_timestamp, source_observation_timestamp, result_availability_timestamp, validation_status, validation_errors, trusted_server_observation) "
+                            "SELECT 'legacy-' || id, source_provider, source_record_id, source_version, payload_json, sha256_hash, retrieved_timestamp, source_observation_timestamp, NULL, validation_status, validation_errors, 0 "
+                            "FROM raw_imports ON CONFLICT (source_provider, source_record_id, sha256_hash) DO NOTHING"
+                        )
+                        conn.execute(
+                            "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+                            ("003_raw_import_events", _now_iso()),
                         )
             self.migrations_applied = True
             self.last_error = None
