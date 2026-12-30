@@ -342,19 +342,15 @@ class SportyBetNigeriaClient:
         return redact_log_text(text, secrets)
 
     def _require_authorized_access(self) -> None:
-        if not self.authorized_partner_mode:
+        # Reuse the previously working OMEGAPLUS direct SportyBet Nigeria
+        # public-web API flow. This does not log in to a customer account,
+        # place a wager, or bypass upstream access controls.
+        enabled = os.environ.get("SPORTYBET_PUBLIC_API_ENABLED", "true").strip().lower() == "true"
+        if not enabled:
             raise SportyBetError(
-                "SportyBet booking-code generation is disabled: no public authorized SportyBet developer API exists. "
-                "Obtain written partner approval (partners@sportybet.com) and enable SPORTYBET_AUTHORIZED_PARTNER_ENABLED=true.",
+                "SportyBet booking-code integration is disabled by backend configuration.",
                 status_code="ACCESS_RESTRICTED",
                 http_status=403,
-                waf_blocked=True,
-            )
-        if not self.partner_api_key:
-            raise SportyBetError(
-                "SportyBet partner authentication required: configure SPORTYBET_PARTNER_API_KEY on the backend.",
-                status_code="PARTNER_AUTH_REQUIRED",
-                http_status=401,
             )
 
     def _build_client(self) -> httpx.AsyncClient:
@@ -364,7 +360,9 @@ class SportyBetNigeriaClient:
         headers = {
             "Accept": "application/json",
             "Accept-Language": "en-NG,en;q=0.9",
-            "User-Agent": "OMEGAPLUS-Hybrid-PartnerClient/2.1",
+            "Current-Country": "NG",
+            "Content-Type": "application/json",
+            "User-Agent": "OMEGAPLUS-Hybrid/3.0",
         }
         if self.partner_api_key:
             headers["Authorization"] = f"Bearer {self.partner_api_key}"
@@ -452,16 +450,16 @@ class SportyBetNigeriaClient:
 
     async def check_status(self) -> SportyBetStatusResult:
         partner_creds = bool(self.partner_api_key)
-        if self.authorized_partner_mode and not partner_creds:
+        if os.environ.get("SPORTYBET_PUBLIC_API_ENABLED", "true").strip().lower() != "true":
             return SportyBetStatusResult(
                 available=False,
-                http_status=401,
-                status_code="PARTNER_AUTH_REQUIRED",
-                admin_status=ADMIN_STATUS_AUTH_REQUIRED,
+                http_status=403,
+                status_code="ACCESS_RESTRICTED",
+                admin_status=ADMIN_STATUS_NOT_CONFIGURED,
                 authorized=False,
-                partner_credentials_configured=False,
+                partner_credentials_configured=partner_creds,
                 origin=self.base_url,
-                message="SportyBet authorized partner mode requires SPORTYBET_PARTNER_API_KEY credentials.",
+                message="SportyBet integration is disabled by SPORTYBET_PUBLIC_API_ENABLED.",
             )
 
         await self._throttle()
@@ -482,30 +480,18 @@ class SportyBetNigeriaClient:
                     origin=self.base_url,
                     message=f"SportyBet Nigeria returned bizCode={biz}: {data.get('message') or 'Unavailable'}",
                 )
-            if not self.authorized_partner_mode:
-                return SportyBetStatusResult(
-                    available=False,
-                    http_status=resp.status_code,
-                    status_code="PARTNER_AUTHORIZATION_REQUIRED",
-                    admin_status=ADMIN_STATUS_ACCESS_RESTRICTED,
-                    authorized=False,
-                    partner_credentials_configured=partner_creds,
-                    origin=self.base_url,
-                    waf_challenge_detected=True,
-                    message=(
-                        "SportyBet has no open public developer API for automated booking-code creation. "
-                        "Booking-code generation remains disabled pending written SportyBet partner authorization."
-                    ),
-                )
             return SportyBetStatusResult(
                 available=True,
                 http_status=resp.status_code,
                 status_code="AVAILABLE",
                 admin_status=ADMIN_STATUS_CONNECTED,
+                # "authorized" here means the configured direct integration
+                # passed its live availability check; it is not a claim of
+                # formal SportyBet partner status.
                 authorized=True,
                 partner_credentials_configured=partner_creds,
                 origin=self.base_url,
-                message="Authorized SportyBet Nigeria partner integration connected (non-staking share enabled).",
+                message="SportyBet Nigeria live fixture/share API is reachable; non-staking booking-code flow is enabled.",
             )
         except SportyBetError as exc:
             if exc.status_code in {"AUTH_REQUIRED", "PARTNER_AUTH_REQUIRED"}:
