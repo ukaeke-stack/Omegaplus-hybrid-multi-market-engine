@@ -873,12 +873,21 @@ def train_model(req: TrainRequest):
             detail="Caller-supplied training samples are not accepted. Import records through the Truth Engine and train only from TRAINING_ELIGIBLE canonical rows.",
         )
 
+    training_cutoff_utc = datetime.now(timezone.utc)
     rows = db.fetch_all(
-            "SELECT id, kickoff_epoch, home_team, away_team, ft_home, ft_away, competition "
-            "FROM canonical_matches WHERE chronology_status = ? AND kickoff_epoch IS NOT NULL "
-            "AND ft_home IS NOT NULL AND ft_away IS NOT NULL ORDER BY kickoff_epoch ASC",
-            (CHRONO_TRAINING_ELIGIBLE,),
-        )
+        "SELECT id, kickoff_epoch, kickoff_timestamp, source_observation_timestamp, "
+        "result_availability_timestamp, home_team, away_team, ft_home, ft_away, competition "
+        "FROM canonical_matches WHERE chronology_status = ? AND kickoff_epoch IS NOT NULL "
+        "AND ft_home IS NOT NULL AND ft_away IS NOT NULL ORDER BY kickoff_epoch ASC",
+        (CHRONO_TRAINING_ELIGIBLE,),
+    )
+    # Re-check the stored timestamps at the final training boundary. This
+    # deliberately fails closed if a row was manually altered, migrated with
+    # incomplete provenance, or otherwise lost its chronology evidence.
+    eligible_rows = [
+        row for row in rows
+        if canonical_row_is_trainable(row, training_cutoff_utc=training_cutoff_utc)
+    ]
     samples_list = [
         SamplePayload(
             match_id=r["id"],
@@ -889,7 +898,7 @@ def train_model(req: TrainRequest):
             away_goals=int(r["ft_away"]),
             league=r["competition"],
         )
-        for r in rows
+        for r in eligible_rows
     ]
 
     if len(samples_list) < 20:
