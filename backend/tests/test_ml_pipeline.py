@@ -8,6 +8,7 @@ from app.ml_pipeline import (
     compute_brier,
     compute_ece,
     compute_log_loss,
+    evaluate_artifact,
     evaluate_multiclass_probabilities,
     has_temporal_leakage,
     predict_1x2_probs,
@@ -96,6 +97,19 @@ class TestMlPipeline(unittest.TestCase):
             evaluate_multiclass_probabilities([(0.6, 0.3, 0.3)], [0])
         with self.assertRaises(ValueError):
             evaluate_multiclass_probabilities([(0.6, 0.4, 0.0)], [3])
+
+    def test_challenger_and_incumbent_use_identical_holdout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            reg = ModelRegistry(registry_dir=tmp)
+            first = reg.train_and_register(_synthetic_matches(100), model_name="Incumbent")
+            self.assertEqual(first.status, "Champion")
+            with patch("app.ml_pipeline.evaluate_artifact", wraps=evaluate_artifact) as evaluate:
+                reg.train_and_register(_synthetic_matches(120), model_name="Challenger")
+            self.assertEqual(evaluate.call_count, 2)
+            challenger_holdout = evaluate.call_args_list[0].args[1]
+            incumbent_holdout = evaluate.call_args_list[1].args[1]
+            self.assertEqual(challenger_holdout, incumbent_holdout)
+            self.assertEqual(len(challenger_holdout), 18)
 
     def test_registry_train_and_rollback(self):
         with tempfile.TemporaryDirectory() as tmp:
