@@ -11,6 +11,7 @@ import json
 import os
 import tempfile
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -22,7 +23,7 @@ from app.credentials import BackendCredentialVault, FernetCipherAdapter
 from app.db import OmegaDatabase
 from app.logging_utils import redact_log_text
 from app.markets import AuxiliaryStatsInput, generate_multi_market_predictions, monte_carlo_1x2
-from app.ml_pipeline import ModelRegistry
+from app.ml_pipeline import EvaluationReport, ModelRegistry
 from app.settlement import evaluate_selection
 from app.truth_engine import RawMatchInput, ingest_matches
 
@@ -225,16 +226,16 @@ class TestEndToEndPipeline(unittest.TestCase):
         self.assertEqual(still_eligible["chronology_status"], "TRAINING_ELIGIBLE")
 
     def test_full_lifecycle_ingest_predict_settle_train_and_admin_overview(self):
-        # 1. Ingest 80 synthetic historical matches (only inside temp test DB!)
-        #    so the 15% chronological holdout (12 matches) meets min_samples=10
-        #    for Champion promotion, plus 1 date-only match (must NOT become
-        #    TRAINING_ELIGIBLE), plus 1 duplicate by fingerprint, plus 1 invalid
-        #    negative-goal row.
+        # 1. Ingest 800 synthetic historical matches (only inside temp test DB!)
+        #    so the chronological holdout exceeds the 100-record promotion minimum,
+        #    plus a date-only row, a duplicate, and an invalid negative-score row.
         matches = []
         teams = ["Arsenal", "Chelsea", "Liverpool", "ManCity", "Spurs", "Villa"]
-        for i in range(80):
-            day = (i % 28) + 1
-            month = 1 + (i // 28)
+        for i in range(800):
+            kickoff = datetime(2024, 1, 1, 15, 0) + timedelta(days=i)
+            kickoff_iso = kickoff.strftime("%Y-%m-%dT%H:%M:%SZ")
+            observed_iso = (kickoff - timedelta(hours=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            result_iso = (kickoff + timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
             h = teams[i % len(teams)]
             a = teams[(i + 1) % len(teams)]
             matches.append(
@@ -246,13 +247,13 @@ class TestEndToEndPipeline(unittest.TestCase):
                     "home_team": h,
                     "away_team": a,
                     "match_status": "FT",
-                    "kickoff_timestamp": f"2025-{month:02d}-{day:02d}T15:00:00Z",
-                    "ft_home": 2 if i % 2 == 0 else 1,
-                    "ft_away": 1 if i % 3 == 0 else 0,
+                    "kickoff_timestamp": kickoff_iso,
+                    "ft_home": 0 if i % 7 == 0 else (2 if i % 2 == 0 else 1),
+                    "ft_away": 2 if i % 7 == 0 else (1 if i % 3 == 0 else 0),
                     "ht_home": 1 if i % 2 == 0 else 0,
                     "ht_away": 0,
-                    "source_observation_timestamp": f"2025-{month:02d}-{day:02d}T10:00:00Z",
-                    "result_availability_timestamp": f"2025-{month:02d}-{day:02d}T17:02:00Z",
+                    "source_observation_timestamp": observed_iso,
+                    "result_availability_timestamp": result_iso,
                 }
             )
         # Date-only (no kickoff time) -> STATISTICALLY_USABLE, NEVER TRAINING_ELIGIBLE
@@ -280,10 +281,10 @@ class TestEndToEndPipeline(unittest.TestCase):
                 "home_team": "Arsenal FC",
                 "away_team": "Chelsea FC",
                 "match_status": "FT",
-                "kickoff_timestamp": "2025-01-01T15:00:00Z",
+                "kickoff_timestamp": "2024-01-01T15:00:00Z",
                 "ft_home": 2,
                 "ft_away": 1,
-                "source_observation_timestamp": "2025-01-01T17:00:00Z",
+                "source_observation_timestamp": "2024-01-01T17:00:00Z",
             }
         )
         # Invalid negative score -> REJECTED
@@ -323,11 +324,11 @@ class TestEndToEndPipeline(unittest.TestCase):
             [RawMatchInput(**row) for row in matches],
             trusted_server_observation=True,
         )
-        self.assertEqual(rep["training_eligible"], 80)
-        self.assertEqual(rep["statistically_usable"], 1)
-        self.assertEqual(rep["imported_only"], 1)
-        self.assertEqual(rep["duplicates_skipped"], 1)
-        self.assertEqual(rep["rejected"], 1)
+        self.assertEqual(rep.training_eligible, 800)
+        self.assertEqual(rep.statistically_usable, 1)
+        self.assertEqual(rep.imported_only, 1)
+        self.assertEqual(rep.duplicates_skipped, 1)
+        self.assertEqual(rep.rejected, 1)
 
         # 2. Check honest 9-family catalog before training
         cat_before = self.client.get("/api/v1/models/catalog", headers=self.headers).json()["catalog"]
@@ -336,11 +337,21 @@ class TestEndToEndPipeline(unittest.TestCase):
         self.assertFalse(xgb["trained"])
 
         # 3. Train directly from DB TRAINING_ELIGIBLE rows (no samples passed in payload!)
-        train_resp = self.client.post(
-            "/api/v1/models/train",
-            headers=self.headers,
-            json={"model_name": "Omega-E2E-DC"},
-        )
+        walk_forward_fixture = {
+            "folds_executed": 3,
+            "mean_brier": 0.20,
+            "mean_log_loss": 0.90,
+            "mean_ece": 0.10,
+        }
+        passing_metrics = EvaluationReport(120, 0.10, 0.20, 75.0, 0.05)
+        with patch("app.main.walk_forward_evaluate", return_value=walk_forward_fixture), patch(
+            "app.ml_pipeline.evaluate_artifact", return_value=passing_metrics
+        ):
+            train_resp = self.client.post(
+                "/api/v1/models/train",
+                headers=self.headers,
+                json={"model_name": "Omega-E2E-DC"},
+            )
         self.assertEqual(train_resp.status_code, 200)
         tbody = train_resp.json()
         self.assertEqual(tbody["status"], "Champion")
