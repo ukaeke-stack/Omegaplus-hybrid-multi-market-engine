@@ -891,9 +891,11 @@ def train_model(req: TrainRequest):
 
     samples = [MatchSample(**s.model_dump()) for s in samples_list]
     _, att, dfn, avg_h, avg_a = fit_elo_and_poisson(samples)
-    tuned_rho = fit_dixon_coles_rho(samples, att, dfn, avg_h, avg_a)
+    # The registry owns the chronological split and fits rho on its
+    # training partition. Do not fit this parameter on the full dataset here.
     wf = walk_forward_evaluate(samples, folds=3)
-    artifact = registry.train_and_register(samples, model_name=req.model_name, rho=tuned_rho)
+    artifact = registry.train_and_register(samples, model_name=req.model_name)
+    tuned_rho = artifact.rho_dixon_coles
 
     db.execute(
         "INSERT INTO model_versions (version_id, model_name, family, status, trained_flag, train_size, val_size, test_size, brier_score, log_loss, ece, accuracy, roi_pct, trained_at_epoch, notes) "
