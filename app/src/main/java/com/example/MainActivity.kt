@@ -30,20 +30,11 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import androidx.work.Constraints
-import androidx.work.ExistingPeriodicWorkPolicy
-import androidx.work.NetworkType
-import androidx.work.PeriodicWorkRequestBuilder
-import androidx.work.WorkManager
 import com.example.ui.components.Screen
 import com.example.ui.screens.*
 import com.example.ui.theme.MyApplicationTheme
 import com.example.viewmodel.OmegaViewModel
-import com.example.worker.OmegaModelCheckWorker
-import com.example.worker.OmegaSettlementWorker
-import com.example.worker.OmegaSyncWorker
 import kotlinx.coroutines.launch
-import java.util.concurrent.TimeUnit
 
 class MainActivity : ComponentActivity() {
     private val viewModel: OmegaViewModel by viewModels()
@@ -53,7 +44,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        setupBackgroundWorkers()
+        viewModel.syncBackgroundWorkersWithPreference()
 
         setContent {
             MyApplicationTheme {
@@ -212,7 +203,11 @@ class MainActivity : ComponentActivity() {
                                         viewModel.selectFixture(fixtureId)
                                         navController.navigate("match_detail/$fixtureId")
                                     },
-                                    onNavigate = { route -> navController.navigate(route) }
+                                    onNavigate = { route ->
+                                        navController.navigate(route) {
+                                            launchSingleTop = true
+                                        }
+                                    }
                                 )
                             }
                             composable(Screen.CommandCentre.route) {
@@ -242,6 +237,9 @@ class MainActivity : ComponentActivity() {
                                     onFixtureClick = { fixtureId ->
                                         viewModel.selectFixture(fixtureId)
                                         navController.navigate("match_detail/$fixtureId")
+                                    },
+                                    onToggleSelection = { fixture, pred ->
+                                        viewModel.togglePredictionSelection(fixture, pred)
                                     }
                                 )
                             }
@@ -266,12 +264,22 @@ class MainActivity : ComponentActivity() {
                                 BookingCentreScreen(
                                     state = uiState,
                                     onGenerateBookingCode = { viewModel.generateSportyBetBookingCode() },
+                                    onRefreshSportyBetStatus = { viewModel.refreshSportyBetStatus() },
+                                    onValidateSelections = { viewModel.validateSportyBetSelections() },
+                                    onVerifyBookingCode = { code -> viewModel.verifySportyBetBookingCode(code) },
                                     onSelectAll = { viewModel.selectAllPredictions() },
-                                    onClearBasket = { viewModel.clearSelectionBasket() }
+                                    onClearBasket = { viewModel.clearSelectionBasket() },
+                                    onRemoveSelection = { fixture, pred ->
+                                        viewModel.togglePredictionSelection(fixture, pred)
+                                    }
                                 )
                             }
                             composable(Screen.Analytics.route) {
-                                AnalyticsScreen(state = uiState)
+                                val historicalPredictions by viewModel.historicalPredictions.collectAsState()
+                                AnalyticsScreen(
+                                    state = uiState,
+                                    historicalPredictions = historicalPredictions
+                                )
                             }
                             composable(Screen.Models.route) {
                                 val modelVersions by viewModel.modelVersions.collectAsState()
@@ -318,7 +326,8 @@ class MainActivity : ComponentActivity() {
                                     onRunDatasetValidation = { viewModel.runDatasetValidation() },
                                     onStartEligibleTraining = { viewModel.triggerModelRetraining("Omega-Hybrid-Elo-DC") },
                                     onRefreshBackendOverview = { viewModel.refreshBackendAdminOverview() },
-                                    onRunBackendJob = { job -> viewModel.runBackendAdminJob(job) }
+                                    onRunBackendJob = { job -> viewModel.runBackendAdminJob(job) },
+                                    onRefreshSportyBetStatus = { viewModel.refreshSportyBetStatus() }
                                 )
                             }
                             composable(Screen.ApiFootballConfig.route) {
@@ -336,7 +345,13 @@ class MainActivity : ComponentActivity() {
                             composable(Screen.Settings.route) {
                                 SettingsScreen(
                                     state = uiState,
-                                    onNavigate = { route -> navController.navigate(route) }
+                                    onNavigate = { route ->
+                                        navController.navigate(route) {
+                                            launchSingleTop = true
+                                        }
+                                    },
+                                    onNotificationsChanged = { viewModel.setNotificationsEnabled(it) },
+                                    onAutoSyncChanged = { viewModel.setAutoSyncEnabled(it) }
                                 )
                             }
                             composable(
@@ -345,7 +360,10 @@ class MainActivity : ComponentActivity() {
                             ) {
                                 MatchDetailScreen(
                                     state = uiState,
-                                    onBack = { navController.popBackStack() }
+                                    onBack = { navController.popBackStack() },
+                                    onToggleSelection = { fixture, pred ->
+                                        viewModel.togglePredictionSelection(fixture, pred)
+                                    }
                                 )
                             }
                         }
@@ -353,37 +371,5 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-    }
-
-    private fun setupBackgroundWorkers() {
-        val workManager = WorkManager.getInstance(applicationContext)
-        val connectedConstraints = Constraints.Builder()
-            .setRequiredNetworkType(NetworkType.CONNECTED)
-            .build()
-
-        val syncWorkRequest = PeriodicWorkRequestBuilder<OmegaSyncWorker>(6, TimeUnit.HOURS)
-            .setConstraints(connectedConstraints)
-            .build()
-        workManager.enqueueUniquePeriodicWork(
-            OmegaSyncWorker.WORK_NAME_FIXTURE_SYNC,
-            ExistingPeriodicWorkPolicy.KEEP,
-            syncWorkRequest
-        )
-
-        val settlementRequest = PeriodicWorkRequestBuilder<OmegaSettlementWorker>(3, TimeUnit.HOURS)
-            .build()
-        workManager.enqueueUniquePeriodicWork(
-            OmegaSyncWorker.WORK_NAME_SETTLEMENT,
-            ExistingPeriodicWorkPolicy.KEEP,
-            settlementRequest
-        )
-
-        val modelCheckRequest = PeriodicWorkRequestBuilder<OmegaModelCheckWorker>(24, TimeUnit.HOURS)
-            .build()
-        workManager.enqueueUniquePeriodicWork(
-            OmegaSyncWorker.WORK_NAME_MODEL_CHECK,
-            ExistingPeriodicWorkPolicy.KEEP,
-            modelCheckRequest
-        )
     }
 }

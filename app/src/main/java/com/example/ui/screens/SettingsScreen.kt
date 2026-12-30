@@ -20,10 +20,10 @@ import com.example.viewmodel.OmegaUiState
 @Composable
 fun SettingsScreen(
     state: OmegaUiState = OmegaUiState(),
-    onNavigate: (String) -> Unit = {}
+    onNavigate: (String) -> Unit = {},
+    onNotificationsChanged: (Boolean) -> Unit = {},
+    onAutoSyncChanged: (Boolean) -> Unit = {}
 ) {
-    var notificationsEnabled by remember { mutableStateOf(true) }
-    var autoSyncEnabled by remember { mutableStateOf(true) }
     val timezone = "UTC / Local Device"
 
     LazyColumn(
@@ -53,7 +53,7 @@ fun SettingsScreen(
                     SettingsNavRow(
                         icon = Icons.Default.Key,
                         title = "API-Football → Configure API Key",
-                        subtitle = if (state.hasApiFootballKey) "Stored (${state.maskedApiFootballKey}) • ${state.apiFootballStatus}" else "Action required • Tap to enter key or proxy",
+                        subtitle = if (state.hasApiFootballKey) "Stored (${state.maskedApiFootballKey}) • ${state.apiFootballStatus}" else "Action required • Tap to configure backend vault",
                         showAlertBadge = state.showApiKeySetupNotification,
                         onClick = { onNavigate("api_football_config") }
                     )
@@ -92,7 +92,7 @@ fun SettingsScreen(
                     Text("Backend ML Service", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text("Status: ${state.backendStatus}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                     Text(
-                        "On-device Poisson/Dixon-Coles inference runs locally. Deploy the included /backend FastAPI service over HTTPS for server-side training and proxy key storage.",
+                        "On-device Poisson/Dixon-Coles inference runs locally. Connect your authenticated HTTPS Cloud Run backend for server-side training and Secret Manager-backed API-Football access.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.outline
                     )
@@ -121,7 +121,7 @@ fun SettingsScreen(
                             Text("Settlement Notifications", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                             Text("Alerts when fixtures finalize and settle", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
                         }
-                        Switch(checked = notificationsEnabled, onCheckedChange = { notificationsEnabled = it })
+                        Switch(checked = state.notificationsEnabled, onCheckedChange = onNotificationsChanged)
                     }
 
                     Row(
@@ -133,7 +133,7 @@ fun SettingsScreen(
                             Text("Background Auto-Sync", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                             Text("Periodic WorkManager fixture sync & settlement", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
                         }
-                        Switch(checked = autoSyncEnabled, onCheckedChange = { autoSyncEnabled = it })
+                        Switch(checked = state.autoSyncEnabled, onCheckedChange = onAutoSyncChanged)
                     }
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

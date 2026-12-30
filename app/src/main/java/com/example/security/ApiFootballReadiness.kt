@@ -37,7 +37,7 @@ object ApiFootballReadiness {
     const val NOTIFICATION_BODY =
         "OMEGAPLUS is ready to connect to live football data. Add your API-Football v3 key to activate live competition discovery, fixture retrieval and supported data synchronization."
     const val SETUP_INSTRUCTIONS =
-        "Open OMEGAPLUS HYBRID → Settings → Data Providers → API-Football → Configure API Key. Paste your API-Football v3 key into the secure key field, save it, and select Test Connection."
+        "Open Command Centre and type 'Configure API-Football', or go to Settings → Data Providers → API-Football → Configure API Key. First connect your authenticated HTTPS Cloud Run backend, then submit your API-Football v3 key to store it exclusively in Google Secret Manager."
 
     fun evaluate(context: Context): ApiReadinessReport {
         val storeOperational = try {

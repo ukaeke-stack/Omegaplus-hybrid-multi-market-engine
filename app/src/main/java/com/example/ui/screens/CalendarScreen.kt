@@ -15,6 +15,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.OmegaRepository
 import com.example.viewmodel.OmegaUiState
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -23,8 +27,15 @@ fun CalendarScreen(
     onDateSelected: (String) -> Unit,
     onFixtureClick: (String) -> Unit
 ) {
-    val dates = remember(state.fixtures) {
-        (listOf("All", "2026-12-28", "2026-12-29", "2026-12-30", "2026-12-31", "2027-01-01") +
+    val todayIso = remember {
+        SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+    }
+    val dates = remember(state.fixtures, todayIso) {
+        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val rollingDates = (-1..3).map { offset ->
+            Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, offset) }.time.let { sdf.format(it) }
+        }
+        (listOf("All") + rollingDates +
             state.fixtures.map { it.dateString }.filter { it.isNotBlank() })
             .distinct()
             .sortedWith(compareBy({ it != "All" }, { it }))
@@ -70,7 +81,7 @@ fun CalendarScreen(
                         FilterChip(
                             selected = state.selectedDateFilter == date,
                             onClick = { onDateSelected(date) },
-                            label = { Text(if (date == "2026-12-29") "Today ($date)" else date) }
+                            label = { Text(if (date == todayIso) "Today ($date)" else date) }
                         )
                     }
                 }

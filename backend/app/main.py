@@ -26,7 +26,8 @@ from typing import Any, List, Optional
 
 import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
-from pydantic import BaseModel
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict
 
 from .credentials import BackendCredentialVault, redact_secret
 from .db import OmegaDatabase
@@ -44,6 +45,12 @@ from .ml_pipeline import (
     walk_forward_evaluate,
 )
 from .settlement import persist_predictions_append_only, run_settlement_pass
+from .sportybet import (
+    SPORTYBET_ORIGIN,
+    SportyBetError,
+    SportyBetNigeriaClient,
+    SportyBetSelectionInput,
+)
 from .truth_engine import (
     CHRONO_TRAINING_ELIGIBLE,
     RawMatchInput,
@@ -56,6 +63,9 @@ registry = ModelRegistry()
 db = OmegaDatabase()
 db.run_migrations()
 vault = BackendCredentialVault(db=db)
+sportybet_client = SportyBetNigeriaClient(
+    base_url=os.environ.get("SPORTYBET_PARTNER_BASE_URL") or os.environ.get("SPORTYBET_BASE_URL", SPORTYBET_ORIGIN)
+)
 
 
 async def _background_scheduler_loop() -> None:
@@ -608,7 +618,7 @@ async def af_odds(fixture: str):
 
 
 # --- Truth Engine Dataset Ingestion ---
-@app.post("/api/v1/datasets/ingest", dependencies=[Depends(require_auth)])
+@app.post("/api/v1/datasets/ingest", dependencies=[Depends(require_https), Depends(require_auth)])
 def ingest_dataset(req: DatasetIngestRequest):
     if req.matches:
         inputs = [RawMatchInput(**m.model_dump()) for m in req.matches]
@@ -680,13 +690,13 @@ def ingest_dataset(req: DatasetIngestRequest):
     }
 
 
-@app.get("/api/v1/datasets/status", dependencies=[Depends(require_auth)])
+@app.get("/api/v1/datasets/status", dependencies=[Depends(require_https), Depends(require_auth)])
 def dataset_status():
     return db.get_truth_engine_counts()
 
 
 # --- Multi-Market Predictions & Append-Only History Vault ---
-@app.post("/api/v1/predictions/generate", dependencies=[Depends(require_auth)])
+@app.post("/api/v1/predictions/generate", dependencies=[Depends(require_https), Depends(require_auth)])
 def generate_predictions(req: GeneratePredictionsRequest):
     champ = registry.get_champion()
     if req.home_xg is not None and req.away_xg is not None:
@@ -741,7 +751,7 @@ def generate_predictions(req: GeneratePredictionsRequest):
     }
 
 
-@app.get("/api/v1/predictions", dependencies=[Depends(require_auth)])
+@app.get("/api/v1/predictions", dependencies=[Depends(require_https), Depends(require_auth)])
 def list_predictions(
     date: Optional[str] = None,
     competition: Optional[str] = None,
@@ -784,7 +794,7 @@ def list_predictions(
     return {"count": len(rows), "predictions": rows}
 
 
-@app.post("/api/v1/settlements/run", dependencies=[Depends(require_auth)])
+@app.post("/api/v1/settlements/run", dependencies=[Depends(require_https), Depends(require_auth)])
 def trigger_settlement():
     owner = f"api-{uuid.uuid4().hex[:6]}"
     if not db.acquire_lock("settlement_job", owner, ttl_seconds=120):
@@ -798,12 +808,12 @@ def trigger_settlement():
 
 
 # --- ML Catalog, Training, Walk-Forward Evaluation & Rollback ---
-@app.get("/api/v1/models", dependencies=[Depends(require_auth)])
+@app.get("/api/v1/models", dependencies=[Depends(require_https), Depends(require_auth)])
 def list_models():
     return {"models": registry.list_models()}
 
 
-@app.get("/api/v1/models/catalog", dependencies=[Depends(require_auth)])
+@app.get("/api/v1/models/catalog", dependencies=[Depends(require_https), Depends(require_auth)])
 def model_catalog():
     db_trained = db.fetch_all(
         f"SELECT DISTINCT family FROM model_versions WHERE trained_flag = {db.bool_literal(True)}"
@@ -819,17 +829,17 @@ def model_catalog():
     }
 
 
-@app.get("/api/v1/jobs", dependencies=[Depends(require_auth)])
+@app.get("/api/v1/jobs", dependencies=[Depends(require_https), Depends(require_auth)])
 def list_jobs():
     return {"jobs": registry.list_jobs(), "db_jobs": db.fetch_all("SELECT * FROM background_jobs ORDER BY started_at_epoch DESC LIMIT 50")}
 
 
-@app.get("/api/v1/audit", dependencies=[Depends(require_auth)])
+@app.get("/api/v1/audit", dependencies=[Depends(require_https), Depends(require_auth)])
 def list_audit_logs():
     return {"audit": registry.list_audit()}
 
 
-@app.post("/api/v1/models/train", dependencies=[Depends(require_auth)])
+@app.post("/api/v1/models/train", dependencies=[Depends(require_https), Depends(require_auth)])
 def train_model(req: TrainRequest):
     samples_list = list(req.samples)
     if not samples_list:
@@ -923,7 +933,7 @@ def train_model(req: TrainRequest):
     }
 
 
-@app.post("/api/v1/models/{version_id}/rollback", dependencies=[Depends(require_auth)])
+@app.post("/api/v1/models/{version_id}/rollback", dependencies=[Depends(require_https), Depends(require_auth)])
 def rollback_model(version_id: str):
     if not registry.rollback_to(version_id):
         raise HTTPException(status_code=404, detail="Model version not found.")
@@ -931,7 +941,7 @@ def rollback_model(version_id: str):
     return {"rolled_back_to": version_id}
 
 
-@app.post("/api/v1/predict", dependencies=[Depends(require_auth)])
+@app.post("/api/v1/predict", dependencies=[Depends(require_https), Depends(require_auth)])
 def predict_match(req: PredictRequest):
     champ = registry.get_champion()
     if champ is None:
@@ -1027,8 +1037,16 @@ async def _execute_admin_job(job_name: str) -> dict[str, Any]:
                 msg = "API-Football credential not configured on backend."
                 jid = db.record_job("provider_health", "SKIPPED", summary=msg)
                 return {"job_id": jid, "job_name": job_name, "status": "SKIPPED", "summary": msg}
-            ok, msg, plan, rem, lim = await _probe_api_football_status(raw_key)
-            vault.update_test_telemetry(ok, None if ok else msg, raw_key, plan, rem, lim)
+            ok, raw_msg, plan, rem, lim = await _probe_api_football_status(raw_key)
+            msg = redact_log_text(raw_msg, [raw_key])
+            vault.update_test_telemetry(
+                success=ok,
+                error_message=None if ok else msg,
+                secret_to_redact=raw_key,
+                subscription_plan=plan,
+                rate_limit_remaining=rem,
+                rate_limit_limit=lim,
+            )
             jid = db.record_job("provider_health", "COMPLETED" if ok else "WARNING", summary=msg)
             return {"job_id": jid, "job_name": job_name, "status": "COMPLETED" if ok else "WARNING", "summary": msg}
 
@@ -1048,7 +1066,7 @@ async def _execute_admin_job(job_name: str) -> dict[str, Any]:
             for comp in enabled[:10]:
                 params = {"league": str(comp["provider_league_id"]), "season": str(comp.get("season") or "2026")}
                 try:
-                    payload = await _proxy_api_football("fixtures", params)
+                    payload, _, _ = await _fetch_api_football_json("fixtures", params)
                     raw_items = payload.get("response") or []
                     to_ingest = []
                     for item in raw_items:
@@ -1078,7 +1096,7 @@ async def _execute_admin_job(job_name: str) -> dict[str, Any]:
                             )
                         )
                     if to_ingest:
-                        rep = ingest_matches(db, to_ingest, source_name="API-Football v3", source_version="v3")
+                        rep = ingest_matches(db, to_ingest)
                         ingested_total += rep.canonical_validated
                 except HTTPException as exc:
                     errors.append(f"{comp.get('name')}: HTTP {exc.status_code}")
@@ -1172,3 +1190,100 @@ def backup_snapshot():
     snap = db.export_backup_snapshot()
     _record_audit_both("backup", "Generated non-secret operational database snapshot.", "ok", operator="admin")
     return snap
+
+
+# --- Genuine SportyBet Nigeria Non-Staking Share Slip Integration ---
+class SportyBetSelectionPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    fixture_id: str
+    competition: str = ""
+    home_team: str
+    away_team: str
+    kickoff_timestamp: Optional[str] = None
+    market_name: str
+    selection: str
+    local_probability: Optional[float] = None
+    local_odds: Optional[float] = None
+
+
+class SportyBetSlipRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    selections: List[SportyBetSelectionPayload]
+    idempotency_key: Optional[str] = None
+
+
+def _sportybet_error_response(exc: SportyBetError) -> JSONResponse:
+    return JSONResponse(
+        status_code=exc.http_status,
+        content={
+            "detail": exc.message,
+            "status_code": exc.status_code,
+            "waf_blocked": exc.waf_blocked,
+            "uncertain_timeout": exc.uncertain_timeout,
+            "unavailable_outcomes": exc.unavailable_outcomes,
+        },
+    )
+
+
+@app.get("/api/v1/sportybet/status", dependencies=[Depends(require_https), Depends(require_auth)])
+async def sportybet_status():
+    res = await sportybet_client.check_status()
+    return res.to_public_dict()
+
+
+@app.post("/api/v1/sportybet/validate", dependencies=[Depends(require_https), Depends(require_auth)])
+async def sportybet_validate(req: SportyBetSlipRequest):
+    inputs = [SportyBetSelectionInput(**item.model_dump()) for item in req.selections]
+    try:
+        all_valid, validated, combined_odds = await sportybet_client.validate_selections(inputs)
+        return {
+            "all_valid": all_valid,
+            "selections_count": len(validated),
+            "combined_odds": combined_odds,
+            "results": [v.to_public_dict() for v in validated],
+        }
+    except SportyBetError as exc:
+        _record_audit_both("sportybet_validate", f"Validation failed ({exc.status_code}): {exc.message}", "warn")
+        return _sportybet_error_response(exc)
+
+
+@app.post("/api/v1/sportybet/booking-code", dependencies=[Depends(require_https), Depends(require_auth)])
+async def sportybet_create_booking_code(req: SportyBetSlipRequest):
+    inputs = [SportyBetSelectionInput(**item.model_dump()) for item in req.selections]
+    try:
+        result = await sportybet_client.create_booking_code(
+            inputs,
+            db=db,
+            idempotency_key=req.idempotency_key,
+        )
+        _record_audit_both(
+            "sportybet_booking",
+            f"Created genuine SportyBet Nigeria booking code {result['share_code']} ({result['selections_count']} selections, odds={result['combined_odds']}).",
+            "ok",
+            operator="admin",
+        )
+        return result
+    except SportyBetError as exc:
+        _record_audit_both(
+            "sportybet_booking",
+            f"SportyBet booking failed ({exc.status_code}): {exc.message}",
+            "warn",
+            operator="admin",
+        )
+        return _sportybet_error_response(exc)
+
+
+@app.get("/api/v1/sportybet/booking-code/{share_code}", dependencies=[Depends(require_https), Depends(require_auth)])
+async def sportybet_read_booking_code(share_code: str):
+    try:
+        return await sportybet_client.read_booking_code(share_code)
+    except SportyBetError as exc:
+        return _sportybet_error_response(exc)
+
+
+@app.get("/api/v1/sportybet/bookings", dependencies=[Depends(require_https), Depends(require_auth)])
+def sportybet_list_bookings(limit: int = Query(default=50, ge=1, le=200)):
+    return {"bookings": db.list_sportybet_bookings(limit=limit)}
+

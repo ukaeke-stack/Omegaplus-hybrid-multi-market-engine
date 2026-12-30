@@ -73,7 +73,7 @@ object FootballDataNetworkClient {
                     isSuccess = false,
                     statusCode = 401,
                     latencyMs = 0,
-                    statusMessage = "Standby - Missing 'API_FOOTBALL_KEY' in AI Studio Secrets"
+                    statusMessage = "Backend-only — configure via authenticated HTTPS Cloud Run backend (Secret Manager)"
                 )
             }
             "Opta Sports Feeds" -> {

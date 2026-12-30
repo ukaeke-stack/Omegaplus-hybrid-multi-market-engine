@@ -23,8 +23,8 @@ private val OmegaDarkColorScheme = darkColorScheme(
     onSurface = TextWhite,
     surfaceVariant = SurfaceCard,
     onSurfaceVariant = TextMuted,
-    outline = BorderSubtle,
-    outlineVariant = Color(0xFF1E293B)
+    outline = TextMuted,
+    outlineVariant = BorderSubtle
 )
 
 private val OmegaLightColorScheme = lightColorScheme(

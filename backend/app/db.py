@@ -226,6 +226,24 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     operator TEXT NOT NULL DEFAULT 'system',
     timestamp_epoch INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS sportybet_bookings (
+    id TEXT PRIMARY KEY,
+    share_code TEXT NOT NULL,
+    share_url TEXT NOT NULL,
+    deadline_epoch INTEGER,
+    selections_count INTEGER NOT NULL,
+    combined_odds REAL NOT NULL,
+    selections_json TEXT NOT NULL,
+    outcomes_json TEXT NOT NULL,
+    unavailable_json TEXT DEFAULT '[]',
+    status TEXT NOT NULL,
+    idempotency_key TEXT UNIQUE,
+    created_at_epoch INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_sportybet_code ON sportybet_bookings(share_code);
+CREATE INDEX IF NOT EXISTS idx_sportybet_created ON sportybet_bookings(created_at_epoch DESC);
 """
 
 
@@ -300,23 +318,28 @@ class OmegaDatabase:
 
     def run_migrations(self) -> bool:
         try:
+            migrations_dir = Path(__file__).resolve().parent.parent / "migrations"
             if self.is_postgres:
-                sql_path = Path(__file__).resolve().parent.parent / "migrations" / "001_initial_schema.sql"
-                ddl = sql_path.read_text(encoding="utf-8")
                 with self.connect() as conn:
                     with conn.cursor() as cur:
-                        cur.execute(ddl)
-                        cur.execute(
-                            "INSERT INTO schema_migrations (version) VALUES (%s) ON CONFLICT (version) DO NOTHING",
-                            ("001_initial_schema",),
-                        )
+                        for fname, ver in (
+                            ("001_initial_schema.sql", "001_initial_schema"),
+                            ("002_sportybet_bookings.sql", "002_sportybet_bookings"),
+                        ):
+                            ddl = (migrations_dir / fname).read_text(encoding="utf-8")
+                            cur.execute(ddl)
+                            cur.execute(
+                                "INSERT INTO schema_migrations (version) VALUES (%s) ON CONFLICT (version) DO NOTHING",
+                                (ver,),
+                            )
             else:
                 with self.connect() as conn:
                     conn.executescript(_SQLITE_SCHEMA)
-                    conn.execute(
-                        "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)",
-                        ("001_initial_schema", _now_iso()),
-                    )
+                    for ver in ("001_initial_schema", "002_sportybet_bookings"):
+                        conn.execute(
+                            "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+                            (ver, _now_iso()),
+                        )
             self.migrations_applied = True
             self.last_error = None
             logger.info("Database migrations applied cleanly (engine=%s)", self.engine)
@@ -484,6 +507,7 @@ class OmegaDatabase:
             "model_versions": self.fetch_all(
                 "SELECT version_id, model_name, family, status, trained_flag, train_size, val_size, test_size, brier_score, log_loss, ece, accuracy, roi_pct, trained_at_epoch, notes FROM model_versions"
             ),
+            "sportybet_bookings": self.list_sportybet_bookings(limit=100),
         }
 
     def upsert_country(self, name: str, code: str = "", flag_url: str = "") -> None:
@@ -603,6 +627,37 @@ class OmegaDatabase:
         return self.fetch_all(
             f"SELECT * FROM competitions WHERE sync_enabled = {self.bool_literal(True)}"
         )
+
+    def insert_sportybet_booking(self, record: dict[str, Any]) -> None:
+        self.execute(
+            "INSERT INTO sportybet_bookings ("
+            "id, share_code, share_url, deadline_epoch, selections_count, combined_odds, "
+            "selections_json, outcomes_json, unavailable_json, status, idempotency_key, created_at_epoch"
+            ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                record["id"],
+                record["share_code"],
+                record["share_url"],
+                record.get("deadline_epoch"),
+                int(record["selections_count"]),
+                float(record["combined_odds"]),
+                record["selections_json"],
+                record["outcomes_json"],
+                record.get("unavailable_json") or "[]",
+                record["status"],
+                record.get("idempotency_key"),
+                int(record.get("created_at_epoch") or time.time()),
+            ),
+        )
+
+    def get_sportybet_booking_by_idempotency_key(self, key: str) -> Optional[dict[str, Any]]:
+        return self.fetch_one("SELECT * FROM sportybet_bookings WHERE idempotency_key = ?", (key,))
+
+    def get_sportybet_booking_by_code(self, share_code: str) -> Optional[dict[str, Any]]:
+        return self.fetch_one("SELECT * FROM sportybet_bookings WHERE share_code = ? ORDER BY created_at_epoch DESC LIMIT 1", (share_code,))
+
+    def list_sportybet_bookings(self, limit: int = 50) -> list[dict[str, Any]]:
+        return self.fetch_all("SELECT * FROM sportybet_bookings ORDER BY created_at_epoch DESC LIMIT ?", (limit,))
 
 
 def safe_json_dumps(data: Any) -> str:

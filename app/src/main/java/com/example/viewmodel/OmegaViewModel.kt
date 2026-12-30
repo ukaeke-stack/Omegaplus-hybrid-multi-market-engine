@@ -1,10 +1,17 @@
 package com.example.viewmodel
 
 import android.app.Application
+import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.work.Constraints
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
 import com.example.data.*
 import com.example.data.room.*
 import com.example.intelligence.HistoricalMatchRecord
@@ -14,10 +21,16 @@ import com.example.network.ApiFootballClient
 import com.example.network.BackendMlClient
 import com.example.network.FootballDataCsvParser
 import com.example.network.FootballDataSyncHelper
+import com.example.network.SportyBetSelectionPayload
+import com.example.network.SportyBetValidatedOutcome
+import java.util.UUID
 import com.example.security.ApiConnectionStatus
 import com.example.security.ApiFootballReadiness
 import com.example.security.SecureCredentialStore
+import com.example.worker.OmegaModelCheckWorker
+import com.example.worker.OmegaSettlementWorker
 import com.example.worker.OmegaSyncWorker
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -100,7 +113,28 @@ data class OmegaUiState(
     val bookingCodesCount: Int = 0,
     val auditLogCount: Int = 0,
     val workManagerStatus: String = "Scheduled (6h Sync / 3h Settle / 24h Model Check)",
-    val adminStatusMessage: String = ""
+    val adminStatusMessage: String = "",
+    // Persisted app preferences
+    val notificationsEnabled: Boolean = true,
+    val autoSyncEnabled: Boolean = true,
+    // Genuine SportyBet Nigeria Non-Staking Integration
+    val sportybetAvailable: Boolean = false,
+    val sportybetAuthorized: Boolean = false,
+    val sportybetAdminStatus: String = "Not configured",
+    val sportybetStatusCode: String = "NOT_CONFIGURED",
+    val sportybetStatusMessage: String = "SportyBet has no open public developer API. Automated booking-code creation remains disabled pending written partner authorization (partners@sportybet.com).",
+    val sportybetAuthorizationRequirements: String = "Requires written SportyBet partner approval (partners@sportybet.com), HTTPS partner gateway URL (SPORTYBET_PARTNER_BASE_URL), partner API credentials (SPORTYBET_PARTNER_API_KEY), and SPORTYBET_AUTHORIZED_PARTNER_ENABLED=true.",
+    val sportybetWafBlocked: Boolean = false,
+    val isCheckingSportybet: Boolean = false,
+    val isValidatingSportybet: Boolean = false,
+    val isGeneratingSportybetCode: Boolean = false,
+    val sportybetValidationPassed: Boolean = false,
+    val sportybetValidatedItems: List<SportyBetValidatedOutcome> = emptyList(),
+    val sportybetValidatedCombinedOdds: Double? = null,
+    val sportybetLastError: String = "",
+    val sportybetShareUrlByCode: Map<String, String> = emptyMap(),
+    val sportybetDeadlineByCode: Map<String, Long> = emptyMap(),
+    val sportybetReadbackMessage: String = ""
 )
 
 class OmegaViewModel(application: Application) : AndroidViewModel(application) {
@@ -108,9 +142,13 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
     private val dao = database.omegaDao()
     private val credentialStore = SecureCredentialStore(application)
     private val apiFootballClient = ApiFootballClient()
-    private val backendClient = BackendMlClient()
+    private var backendClient = BackendMlClient()
     private val footballDataSync = FootballDataSyncHelper()
     private val aiRepository = OmegaAiRepository()
+
+    internal fun overrideBackendClientForTesting(client: BackendMlClient) {
+        backendClient = client
+    }
 
     private val _uiState = MutableStateFlow(OmegaUiState())
     val uiState: StateFlow<OmegaUiState> = _uiState.asStateFlow()
@@ -133,11 +171,82 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
     private val _trainingJobs = MutableStateFlow<List<TrainingJobEntity>>(emptyList())
     val trainingJobs: StateFlow<List<TrainingJobEntity>> = _trainingJobs.asStateFlow()
 
+    private val appPrefs = application.getSharedPreferences("omegaplus_app_prefs", Context.MODE_PRIVATE)
+
     init {
+        val notifEnabled = appPrefs.getBoolean("notifications_enabled", true)
+        val autoSync = appPrefs.getBoolean("auto_sync_enabled", true)
+        _uiState.update {
+            it.copy(
+                notificationsEnabled = notifEnabled,
+                autoSyncEnabled = autoSync,
+                workManagerStatus = if (autoSync) {
+                    "Scheduled (6h Sync / 3h Settle / 24h Model Check)"
+                } else {
+                    "Paused by user setting"
+                }
+            )
+        }
         refreshCredentialMetadata()
         loadPersistentData()
         seedVaultIfEmpty()
         refreshCounts()
+    }
+
+    fun setNotificationsEnabled(enabled: Boolean) {
+        appPrefs.edit { putBoolean("notifications_enabled", enabled) }
+        _uiState.update { it.copy(notificationsEnabled = enabled) }
+    }
+
+    fun setAutoSyncEnabled(enabled: Boolean) {
+        appPrefs.edit { putBoolean("auto_sync_enabled", enabled) }
+        _uiState.update {
+            it.copy(
+                autoSyncEnabled = enabled,
+                workManagerStatus = if (enabled) {
+                    "Scheduled (6h Sync / 3h Settle / 24h Model Check)"
+                } else {
+                    "Paused by user setting"
+                }
+            )
+        }
+        syncBackgroundWorkersWithPreference()
+    }
+
+    fun syncBackgroundWorkersWithPreference() {
+        val workManager = WorkManager.getInstance(getApplication())
+        val enabled = appPrefs.getBoolean("auto_sync_enabled", true)
+        if (!enabled) {
+            workManager.cancelUniqueWork(OmegaSyncWorker.WORK_NAME_FIXTURE_SYNC)
+            workManager.cancelUniqueWork(OmegaSyncWorker.WORK_NAME_SETTLEMENT)
+            workManager.cancelUniqueWork(OmegaSyncWorker.WORK_NAME_MODEL_CHECK)
+            return
+        }
+        val connectedConstraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .build()
+        val syncWorkRequest = PeriodicWorkRequestBuilder<OmegaSyncWorker>(6, TimeUnit.HOURS)
+            .setConstraints(connectedConstraints)
+            .build()
+        workManager.enqueueUniquePeriodicWork(
+            OmegaSyncWorker.WORK_NAME_FIXTURE_SYNC,
+            ExistingPeriodicWorkPolicy.KEEP,
+            syncWorkRequest
+        )
+        val settlementRequest = PeriodicWorkRequestBuilder<OmegaSettlementWorker>(3, TimeUnit.HOURS)
+            .build()
+        workManager.enqueueUniquePeriodicWork(
+            OmegaSyncWorker.WORK_NAME_SETTLEMENT,
+            ExistingPeriodicWorkPolicy.KEEP,
+            settlementRequest
+        )
+        val modelCheckRequest = PeriodicWorkRequestBuilder<OmegaModelCheckWorker>(24, TimeUnit.HOURS)
+            .build()
+        workManager.enqueueUniquePeriodicWork(
+            OmegaSyncWorker.WORK_NAME_MODEL_CHECK,
+            ExistingPeriodicWorkPolicy.KEEP,
+            modelCheckRequest
+        )
     }
 
     private fun nowStr(): String =
@@ -656,6 +765,9 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
                     backendVersion = health.mlEngineVersion.orEmpty()
                 )
             }
+            if (health.isReachable) {
+                refreshSportyBetStatus()
+            }
         }
     }
 
@@ -937,40 +1049,230 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
     fun togglePredictionSelection(fixture: Fixture, prediction: MarketPrediction) {
         _uiState.update { state ->
             val currentBasket = state.selectedPredictionsBasket.toMutableList()
-            val idx = currentBasket.indexOfFirst { it.first.id == fixture.id && it.second.marketName == prediction.marketName }
+            val idx = currentBasket.indexOfFirst {
+                it.first.id == fixture.id &&
+                    it.second.marketName == prediction.marketName &&
+                    it.second.selection == prediction.selection
+            }
             if (idx >= 0) currentBasket.removeAt(idx) else currentBasket.add(Pair(fixture, prediction))
-            state.copy(selectedPredictionsBasket = currentBasket)
+            state.copy(
+                selectedPredictionsBasket = currentBasket,
+                sportybetValidationPassed = false,
+                sportybetValidatedItems = emptyList(),
+                sportybetValidatedCombinedOdds = null,
+                sportybetLastError = ""
+            )
         }
     }
 
     fun selectAllPredictions() {
         _uiState.update { state ->
             val all = state.fixtures.flatMap { fx -> fx.predictions.map { pred -> Pair(fx, pred) } }
-            state.copy(selectedPredictionsBasket = all)
+            state.copy(
+                selectedPredictionsBasket = all,
+                sportybetValidationPassed = false,
+                sportybetValidatedItems = emptyList(),
+                sportybetValidatedCombinedOdds = null,
+                sportybetLastError = ""
+            )
         }
     }
 
-    fun clearSelectionBasket() { _uiState.update { it.copy(selectedPredictionsBasket = emptyList()) } }
+    fun clearSelectionBasket() {
+        _uiState.update {
+            it.copy(
+                selectedPredictionsBasket = emptyList(),
+                sportybetValidationPassed = false,
+                sportybetValidatedItems = emptyList(),
+                sportybetValidatedCombinedOdds = null,
+                sportybetLastError = ""
+            )
+        }
+    }
+
+    private fun buildSportyBetPayloads(basket: List<Pair<Fixture, MarketPrediction>>): List<SportyBetSelectionPayload> {
+        return basket.map { (fixture, prediction) ->
+            SportyBetSelectionPayload(
+                fixtureId = fixture.id,
+                competition = fixture.competition,
+                homeTeam = fixture.homeTeam.name,
+                awayTeam = fixture.awayTeam.name,
+                kickoffTimestamp = fixture.dateString.takeIf { it.isNotBlank() },
+                marketName = prediction.marketName,
+                selection = prediction.selection,
+                localProbability = prediction.probability,
+                localOdds = prediction.oddsDecimal
+            )
+        }
+    }
+
+    fun refreshSportyBetStatus() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isCheckingSportybet = true) }
+            val url = credentialStore.getBackendProxyUrl()
+            val token = credentialStore.getBackendAuthToken()
+            val st = backendClient.checkSportyBetStatus(url, token)
+            _uiState.update {
+                it.copy(
+                    isCheckingSportybet = false,
+                    backendReachable = st.backendReachable || it.backendReachable,
+                    sportybetAvailable = st.available,
+                    sportybetAuthorized = st.authorized,
+                    sportybetAdminStatus = st.adminStatus,
+                    sportybetStatusCode = st.statusCode,
+                    sportybetStatusMessage = st.message,
+                    sportybetAuthorizationRequirements = st.authorizationRequirements.ifBlank { it.sportybetAuthorizationRequirements },
+                    sportybetWafBlocked = st.wafChallengeDetected
+                )
+            }
+        }
+    }
+
+    fun validateSportyBetSelections() {
+        val basket = _uiState.value.selectedPredictionsBasket
+        if (basket.isEmpty()) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isValidatingSportybet = true,
+                    sportybetLastError = "",
+                    sportybetValidationPassed = false
+                )
+            }
+            val url = credentialStore.getBackendProxyUrl()
+            val token = credentialStore.getBackendAuthToken()
+            val res = backendClient.validateSportyBetSelections(url, token, buildSportyBetPayloads(basket))
+            _uiState.update {
+                it.copy(
+                    isValidatingSportybet = false,
+                    sportybetAvailable = if (res.wafBlocked) false else it.sportybetAvailable,
+                    sportybetWafBlocked = res.wafBlocked || it.sportybetWafBlocked,
+                    sportybetValidationPassed = res.allValid,
+                    sportybetValidatedItems = res.items,
+                    sportybetValidatedCombinedOdds = res.combinedOdds,
+                    sportybetLastError = if (res.allValid) "" else res.message
+                )
+            }
+        }
+    }
 
     fun generateSportyBetBookingCode() {
+        val stateSnapshot = _uiState.value
+        val basket = stateSnapshot.selectedPredictionsBasket
+        if (basket.isEmpty()) return
+        if (stateSnapshot.isGeneratingSportybetCode) return
+
         viewModelScope.launch {
-            val basket = _uiState.value.selectedPredictionsBasket
-            if (basket.isEmpty()) return@launch
-            val combinedOdds = basket.fold(1.0) { acc, pair -> acc * pair.second.oddsDecimal }
+            _uiState.update {
+                it.copy(
+                    isGeneratingSportybetCode = true,
+                    sportybetLastError = "",
+                    sportybetReadbackMessage = ""
+                )
+            }
+            val url = credentialStore.getBackendProxyUrl()
+            val token = credentialStore.getBackendAuthToken()
+            val idempotencyKey = "sb-${UUID.randomUUID()}"
+            val res = backendClient.createSportyBetBookingCode(
+                baseUrl = url,
+                bearerToken = token,
+                selections = buildSportyBetPayloads(basket),
+                idempotencyKey = idempotencyKey
+            )
             val nowFormatted = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())
-            val newCode = BookingCodeRecord(
-                id = "bk-${System.currentTimeMillis()}",
-                code = "LOCAL-OMEGA-${(10000..99999).random()}",
-                bookmaker = "Local Selection Sharing Code (Unverified External)",
-                selectionsCount = basket.size,
-                combinedOdds = String.format(Locale.US, "%.2f", combinedOdds).toDouble(),
-                timestamp = nowFormatted,
-                status = "Local Share Ready"
-            )
-            dao.insertBooking(
-                BookingEntity(newCode.id, newCode.code, newCode.bookmaker, newCode.selectionsCount, newCode.combinedOdds, newCode.timestamp, newCode.status)
-            )
-            _uiState.update { it.copy(selectedPredictionsBasket = emptyList()) }
+            if (res.isSuccess && !res.shareCode.isNullOrBlank()) {
+                val shareCode = res.shareCode
+                val shareUrl = res.shareUrl ?: "https://www.sportybet.com/ng/sport/football/?shareCode=$shareCode"
+                val newCode = BookingCodeRecord(
+                    id = "bk-${System.currentTimeMillis()}",
+                    code = shareCode,
+                    bookmaker = "SportyBet Nigeria",
+                    selectionsCount = res.selectionsCount,
+                    combinedOdds = String.format(Locale.US, "%.2f", res.combinedOdds).toDouble(),
+                    timestamp = nowFormatted,
+                    status = "Active SportyBet Code"
+                )
+                dao.insertBooking(
+                    BookingEntity(
+                        id = newCode.id,
+                        code = newCode.code,
+                        bookmaker = newCode.bookmaker,
+                        selectionsCount = newCode.selectionsCount,
+                        combinedOdds = newCode.combinedOdds,
+                        timestamp = newCode.timestamp,
+                        status = newCode.status
+                    )
+                )
+                dao.insertAuditLog(
+                    AuditLogEntity(
+                        id = "sb-ok-${System.currentTimeMillis()}",
+                        timestamp = nowStr(),
+                        category = "SportyBet Booking",
+                        action = "Created SportyBet Nigeria share code $shareCode (${res.selectionsCount} selections, live odds=${res.combinedOdds}).",
+                        operator = "user",
+                        status = "Success"
+                    )
+                )
+                _uiState.update {
+                    it.copy(
+                        isGeneratingSportybetCode = false,
+                        selectedPredictionsBasket = emptyList(),
+                        sportybetValidationPassed = false,
+                        sportybetValidatedItems = emptyList(),
+                        sportybetValidatedCombinedOdds = null,
+                        sportybetLastError = "",
+                        sportybetShareUrlByCode = it.sportybetShareUrlByCode + (shareCode to shareUrl),
+                        sportybetDeadlineByCode = if (res.deadlineEpoch != null) {
+                            it.sportybetDeadlineByCode + (shareCode to res.deadlineEpoch)
+                        } else it.sportybetDeadlineByCode
+                    )
+                }
+            } else {
+                val errDetail = buildString {
+                    append(res.message)
+                    if (res.unavailableOutcomes.isNotEmpty()) {
+                        append(" | Unavailable: ")
+                        append(res.unavailableOutcomes.joinToString("; "))
+                    }
+                }
+                dao.insertAuditLog(
+                    AuditLogEntity(
+                        id = "sb-err-${System.currentTimeMillis()}",
+                        timestamp = nowStr(),
+                        category = "SportyBet Booking",
+                        action = "SportyBet code generation rejected (${res.statusCode}): $errDetail",
+                        operator = "user",
+                        status = "Failed"
+                    )
+                )
+                _uiState.update {
+                    it.copy(
+                        isGeneratingSportybetCode = false,
+                        sportybetAvailable = if (res.wafBlocked) false else it.sportybetAvailable,
+                        sportybetWafBlocked = res.wafBlocked || it.sportybetWafBlocked,
+                        sportybetLastError = errDetail
+                    )
+                }
+            }
+        }
+    }
+
+    fun verifySportyBetBookingCode(shareCode: String) {
+        viewModelScope.launch {
+            val url = credentialStore.getBackendProxyUrl()
+            val token = credentialStore.getBackendAuthToken()
+            val rb = backendClient.readBackSportyBetBookingCode(url, token, shareCode)
+            _uiState.update {
+                it.copy(
+                    sportybetReadbackMessage = rb.message,
+                    sportybetShareUrlByCode = if (rb.isSuccess && !rb.shareUrl.isNullOrBlank()) {
+                        it.sportybetShareUrlByCode + (shareCode to rb.shareUrl)
+                    } else it.sportybetShareUrlByCode,
+                    sportybetDeadlineByCode = if (rb.isSuccess && rb.deadlineEpoch != null) {
+                        it.sportybetDeadlineByCode + (shareCode to rb.deadlineEpoch)
+                    } else it.sportybetDeadlineByCode
+                )
+            }
         }
     }
 
@@ -1079,6 +1381,7 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
                     backendStatus = if (overview.reachable && overview.databaseHealthy) "Healthy (${overview.backendVersion}, ${overview.databaseEngine})" else overview.message
                 )
             }
+            refreshSportyBetStatus()
         }
     }
 
@@ -1107,11 +1410,26 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
             testApiFootballConnection()
             return
         }
+        if (providerName.contains("Cloud Run", ignoreCase = true) || providerName.contains("Backend", ignoreCase = true)) {
+            testBackendHealth()
+            return
+        }
+        if (providerName.contains("Poisson", ignoreCase = true) || providerName.contains("On-Device", ignoreCase = true)) {
+            viewModelScope.launch {
+                val msg = "On-Device Poisson/Dixon-Coles engine operational (local math only)."
+                dao.insertAuditLog(
+                    AuditLogEntity("log-${System.currentTimeMillis()}", nowStr(), "Provider Diagnostic", msg, "admin_user", "Success")
+                )
+                _uiState.update { it.copy(adminStatusMessage = msg) }
+            }
+            return
+        }
         viewModelScope.launch {
             val ping = com.example.network.FootballDataNetworkClient.testProviderConnectivity(providerName)
             dao.insertAuditLog(
                 AuditLogEntity("log-${System.currentTimeMillis()}", nowStr(), "Provider Diagnostic", "Diagnostic check for $providerName: ${ping.statusMessage} (${ping.latencyMs}ms).", "admin_user", if (ping.isSuccess) "Success" else "Awaiting Config")
             )
+            _uiState.update { it.copy(adminStatusMessage = "$providerName: ${ping.statusMessage}") }
         }
     }
 }

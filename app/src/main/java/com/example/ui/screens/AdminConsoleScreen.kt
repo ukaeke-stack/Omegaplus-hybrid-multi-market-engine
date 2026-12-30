@@ -32,7 +32,8 @@ fun AdminConsoleScreen(
     onRunDatasetValidation: () -> Unit = {},
     onStartEligibleTraining: () -> Unit = {},
     onRefreshBackendOverview: () -> Unit = {},
-    onRunBackendJob: (String) -> Unit = {}
+    onRunBackendJob: (String) -> Unit = {},
+    onRefreshSportyBetStatus: () -> Unit = {}
 ) {
     var showFailedOnly by remember { mutableStateOf(false) }
 
@@ -82,7 +83,7 @@ fun AdminConsoleScreen(
                     Text("Predictions Vault: ${state.totalPredictionsCount} (${state.pendingPredictionsCount} pending, ${state.settledPredictionsCount} settled)", style = MaterialTheme.typography.bodySmall)
                     Text("Historical Matches: ${state.historicalTotalCount} (${state.historicalTrainingEligibleCount} training-eligible)", style = MaterialTheme.typography.bodySmall)
                     Text("Training Jobs: ${trainingJobs.size} (${failedJobs.size} failed/insufficient)", style = MaterialTheme.typography.bodySmall)
-                    Text("Commands: ${state.commandHistoryCount} • Local Share Codes: ${state.bookingCodesCount} • Audit Logs: ${state.auditLogCount}", style = MaterialTheme.typography.bodySmall)
+                    Text("Commands: ${state.commandHistoryCount} • SportyBet Codes: ${state.bookingCodesCount} • Audit Logs: ${state.auditLogCount}", style = MaterialTheme.typography.bodySmall)
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Text("WorkManager: ${state.workManagerStatus}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                     Text("Backend ML Service: ${state.backendStatus}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
@@ -182,6 +183,70 @@ fun AdminConsoleScreen(
                             OutlinedButton(onClick = { onRunBackendJob("evaluate_retrain") }, modifier = Modifier.weight(1f)) { Text("Auto-Retrain") }
                             OutlinedButton(onClick = { onRunBackendJob("provider_health") }, modifier = Modifier.weight(1f)) { Text("API Health") }
                         }
+                    }
+                }
+            }
+        }
+
+        // SportyBet Nigeria Integration Status Card
+        item {
+            val isConnected = state.sportybetAdminStatus == "Connected"
+            val isRestrictedOrAuth = state.sportybetAdminStatus == "Access restricted" ||
+                state.sportybetAdminStatus == "Authentication required"
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("admin_sportybet_status_card"),
+                colors = CardDefaults.cardColors(
+                    containerColor = when {
+                        isConnected -> MaterialTheme.colorScheme.primaryContainer
+                        isRestrictedOrAuth -> MaterialTheme.colorScheme.errorContainer
+                        else -> MaterialTheme.colorScheme.surfaceVariant
+                    }
+                )
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "SportyBet Integration Status",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Badge(
+                            modifier = Modifier.testTag("admin_sportybet_status_badge"),
+                            containerColor = if (isConnected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                        ) {
+                            Text(
+                                text = state.sportybetAdminStatus,
+                                color = if (isConnected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onError,
+                                fontSize = 10.sp
+                            )
+                        }
+                    }
+                    Text(
+                        text = state.sportybetStatusMessage,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    if (!isConnected) {
+                        Text(
+                            text = "Partner Requirements: ${state.sportybetAuthorizationRequirements}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onRefreshSportyBetStatus,
+                        enabled = !state.isCheckingSportybet,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_refresh_sportybet_button")
+                    ) {
+                        Text(if (state.isCheckingSportybet) "Checking SportyBet..." else "Refresh SportyBet Status")
                     }
                 }
             }

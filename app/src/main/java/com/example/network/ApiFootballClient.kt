@@ -99,6 +99,11 @@ class ApiFootballClient(
     private fun nowIso(): String =
         SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
 
+    private fun redactBoth(message: String, apiKey: String?, proxyBearerToken: String?): String {
+        val afterKey = SecureCredentialStore.redactSecrets(message, apiKey)
+        return SecureCredentialStore.redactSecrets(afterKey, proxyBearerToken)
+    }
+
     private fun buildUrl(path: String, query: Map<String, String> = emptyMap(), proxyBaseUrl: String? = null): String {
         val cleanProxy = proxyBaseUrl?.trim()?.trimEnd('/')
         if (cleanProxy.isNullOrBlank() || !cleanProxy.startsWith("https://", ignoreCase = true)) {
@@ -194,9 +199,10 @@ class ApiFootballClient(
             parseStatusResponse(body, code, latency, rl.first, rl.second)
         } catch (e: Exception) {
             val latency = (System.currentTimeMillis() - start).toInt()
-            val safeMsg = SecureCredentialStore.redactSecrets(
+            val safeMsg = redactBoth(
                 e.localizedMessage ?: "Connection failed",
-                apiKey
+                apiKey,
+                proxyBearerToken
             )
             ApiFootballStatusResult(
                 isSuccess = false,
@@ -221,7 +227,7 @@ class ApiFootballClient(
             }
             parseCountriesResponse(body, rl.first, rl.second)
         } catch (e: Exception) {
-            ApiFootballPagedResult(false, emptyList(), 1, 1, errorStatus = ApiConnectionStatus.CONNECTION_ERROR, errorMessage = SecureCredentialStore.redactSecrets(e.localizedMessage ?: "Network error", apiKey))
+            ApiFootballPagedResult(false, emptyList(), 1, 1, errorStatus = ApiConnectionStatus.CONNECTION_ERROR, errorMessage = redactBoth(e.localizedMessage ?: "Network error", apiKey, proxyBearerToken))
         }
     }
 
@@ -244,7 +250,7 @@ class ApiFootballClient(
             }
             parseLeaguesResponse(body, rl.first, rl.second)
         } catch (e: Exception) {
-            ApiFootballPagedResult(false, emptyList(), 1, 1, errorStatus = ApiConnectionStatus.CONNECTION_ERROR, errorMessage = SecureCredentialStore.redactSecrets(e.localizedMessage ?: "Network error", apiKey))
+            ApiFootballPagedResult(false, emptyList(), 1, 1, errorStatus = ApiConnectionStatus.CONNECTION_ERROR, errorMessage = redactBoth(e.localizedMessage ?: "Network error", apiKey, proxyBearerToken))
         }
     }
 
@@ -263,7 +269,7 @@ class ApiFootballClient(
             }
             parseTeamsResponse(body, rl.first, rl.second)
         } catch (e: Exception) {
-            ApiFootballPagedResult(false, emptyList(), 1, 1, errorStatus = ApiConnectionStatus.CONNECTION_ERROR, errorMessage = SecureCredentialStore.redactSecrets(e.localizedMessage ?: "Network error", apiKey))
+            ApiFootballPagedResult(false, emptyList(), 1, 1, errorStatus = ApiConnectionStatus.CONNECTION_ERROR, errorMessage = redactBoth(e.localizedMessage ?: "Network error", apiKey, proxyBearerToken))
         }
     }
 
@@ -282,7 +288,7 @@ class ApiFootballClient(
             }
             parseStandingsResponse(body, rl.first, rl.second)
         } catch (e: Exception) {
-            ApiFootballPagedResult(false, emptyList(), 1, 1, errorStatus = ApiConnectionStatus.CONNECTION_ERROR, errorMessage = SecureCredentialStore.redactSecrets(e.localizedMessage ?: "Network error", apiKey))
+            ApiFootballPagedResult(false, emptyList(), 1, 1, errorStatus = ApiConnectionStatus.CONNECTION_ERROR, errorMessage = redactBoth(e.localizedMessage ?: "Network error", apiKey, proxyBearerToken))
         }
     }
 
@@ -300,7 +306,7 @@ class ApiFootballClient(
             }
             parseFixtureStatsResponse(body, rl.first, rl.second)
         } catch (e: Exception) {
-            ApiFootballPagedResult(false, emptyList(), 1, 1, errorStatus = ApiConnectionStatus.CONNECTION_ERROR, errorMessage = SecureCredentialStore.redactSecrets(e.localizedMessage ?: "Network error", apiKey))
+            ApiFootballPagedResult(false, emptyList(), 1, 1, errorStatus = ApiConnectionStatus.CONNECTION_ERROR, errorMessage = redactBoth(e.localizedMessage ?: "Network error", apiKey, proxyBearerToken))
         }
     }
 
@@ -318,7 +324,7 @@ class ApiFootballClient(
             }
             parseFixtureEventsResponse(body, rl.first, rl.second)
         } catch (e: Exception) {
-            ApiFootballPagedResult(false, emptyList(), 1, 1, errorStatus = ApiConnectionStatus.CONNECTION_ERROR, errorMessage = SecureCredentialStore.redactSecrets(e.localizedMessage ?: "Network error", apiKey))
+            ApiFootballPagedResult(false, emptyList(), 1, 1, errorStatus = ApiConnectionStatus.CONNECTION_ERROR, errorMessage = redactBoth(e.localizedMessage ?: "Network error", apiKey, proxyBearerToken))
         }
     }
 
@@ -336,7 +342,7 @@ class ApiFootballClient(
             }
             parseOddsResponse(body, rl.first, rl.second)
         } catch (e: Exception) {
-            ApiFootballPagedResult(false, emptyList(), 1, 1, errorStatus = ApiConnectionStatus.CONNECTION_ERROR, errorMessage = SecureCredentialStore.redactSecrets(e.localizedMessage ?: "Network error", apiKey))
+            ApiFootballPagedResult(false, emptyList(), 1, 1, errorStatus = ApiConnectionStatus.CONNECTION_ERROR, errorMessage = redactBoth(e.localizedMessage ?: "Network error", apiKey, proxyBearerToken))
         }
     }
 
@@ -363,7 +369,7 @@ class ApiFootballClient(
             }
             parseFixturesResponse(body, nowIso(), rl.first, rl.second)
         } catch (e: Exception) {
-            ApiFootballPagedResult(false, emptyList(), page, page, errorStatus = ApiConnectionStatus.CONNECTION_ERROR, errorMessage = SecureCredentialStore.redactSecrets(e.localizedMessage ?: "Network error", apiKey))
+            ApiFootballPagedResult(false, emptyList(), page, page, errorStatus = ApiConnectionStatus.CONNECTION_ERROR, errorMessage = redactBoth(e.localizedMessage ?: "Network error", apiKey, proxyBearerToken))
         }
     }
 

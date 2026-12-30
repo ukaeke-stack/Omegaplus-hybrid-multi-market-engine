@@ -5,13 +5,19 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.Fixture
+import com.example.data.MarketPrediction
 import com.example.viewmodel.OmegaUiState
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -19,7 +25,8 @@ import com.example.viewmodel.OmegaUiState
 fun PredictionCentreScreen(
     state: OmegaUiState,
     onMarketFilterSelected: (String) -> Unit,
-    onFixtureClick: (String) -> Unit
+    onFixtureClick: (String) -> Unit,
+    onToggleSelection: (Fixture, MarketPrediction) -> Unit = { _, _ -> }
 ) {
     val markets = listOf(
         "All",
@@ -44,6 +51,10 @@ fun PredictionCentreScreen(
     }.filter { (_, pred, _) ->
         state.selectedMarketFilter == "All" || pred.marketName == state.selectedMarketFilter
     }
+
+    val selectedKeys = state.selectedPredictionsBasket
+        .map { "${it.first.id}::${it.second.marketName}::${it.second.selection}" }
+        .toSet()
 
     Column(
         modifier = Modifier
@@ -83,6 +94,7 @@ fun PredictionCentreScreen(
                 modifier = Modifier.fillMaxSize()
             ) {
                 items(allPredictions) { (fixture, pred, comp) ->
+                    val isSelected = selectedKeys.contains("${fixture.id}::${pred.marketName}::${pred.selection}")
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -120,9 +132,21 @@ fun PredictionCentreScreen(
                                     Text("${fixture.homeTeam.name} vs ${fixture.awayTeam.name}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                                     Text("Selection: ${pred.selection}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
                                 }
-                                Column(horizontalAlignment = Alignment.End) {
-                                    Text("${(pred.probability * 100).toInt()}%", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                                    Text("Fair Odds: ${pred.oddsDecimal}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text("${(pred.probability * 100).toInt()}%", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                                        Text("Fair Odds: ${pred.oddsDecimal}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+                                    }
+                                    IconButton(
+                                        onClick = { onToggleSelection(fixture, pred) },
+                                        modifier = Modifier.testTag("pred_basket_toggle_${fixture.id}_${pred.marketName}_${pred.selection}")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isSelected) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                                            contentDescription = if (isSelected) "Remove ${pred.selection} from basket" else "Add ${pred.selection} to basket",
+                                            tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                                        )
+                                    }
                                 }
                             }
                         }

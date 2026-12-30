@@ -101,9 +101,7 @@ object OmegaRepository {
         CommandExecution("cmd-2", "Find strong home wins in Premier League", "1X2 Home win filter", "2026-12-28 18:45", "Completed", 1, "Identified Arsenal vs Man City home probability.")
     )
 
-    val initialBookings = listOf(
-        BookingCodeRecord("bk-1", "SPRT-OMEGA-9841X", "Local Selection Sharing Format", 3, 5.82, "2026-12-29 02:25", "Ready for Slip Import")
-    )
+    val initialBookings: List<BookingCodeRecord> = emptyList()
 
     val models = listOf(
         ModelInfo("m-1", "Poisson-DixonColes-v3.0", "Statistical Bivariate (On-Device)", "1X2, Over/Under, BTTS, Exact Score", 0.0, 0.0, 0.0, "Formula Active / Untrained"),

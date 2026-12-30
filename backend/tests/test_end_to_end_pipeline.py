@@ -404,5 +404,84 @@ class TestEndToEndPipeline(unittest.TestCase):
             self.assertEqual(results["evaluate_retrain"]["status"], "INSUFFICIENT_DATA")
 
 
+    def test_provider_health_redacts_raw_key_on_failure(self):
+        raw_key = "af_super_secret_raw_key_never_leak_777"
+        main_mod.vault = BackendCredentialVault(
+            cipher=FernetCipherAdapter(self.fernet_key),
+            db=main_mod.db,
+        )
+        main_mod.vault.save_credential(raw_key)
+
+        async def _fake_status(*args, **kwargs):
+            return (False, f"Upstream error echoing {raw_key}", None, None, None)
+
+        with patch.object(main_mod, "_probe_api_football_status", side_effect=_fake_status):
+            resp = self.client.post("/api/v1/admin/jobs/provider_health", headers=self.headers)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["status"], "WARNING")
+        self.assertNotIn(raw_key, resp.text)
+        cred_row = main_mod.db.get_provider_credential(BackendCredentialVault.PROVIDER_API_FOOTBALL)
+        self.assertIsNotNone(cred_row)
+        self.assertNotIn(raw_key, str(cred_row.get("last_error_redacted", "")))
+        jobs = main_mod.db.fetch_all("SELECT * FROM background_jobs")
+        self.assertNotIn(raw_key, json.dumps(jobs))
+
+    def test_sync_fixtures_uses_fetch_helper_and_ingests_cleanly(self):
+        raw_key = "af_live_key_for_sync_test_888"
+        main_mod.vault.save_credential(raw_key)
+        main_mod.db.upsert_competition(
+            "comp-af-39",
+            "API-Football v3",
+            "39",
+            "england_premier_league",
+            "Premier League",
+            "England",
+            "League",
+            "2026",
+        )
+        main_mod.db.execute(
+            "UPDATE competitions SET sync_enabled = ? WHERE id = ?",
+            (main_mod.db.bool_param(True), "comp-af-39"),
+        )
+
+        fake_payload = {
+            "response": [
+                {
+                    "fixture": {
+                        "id": 999001,
+                        "date": "2026-12-30T15:00:00Z",
+                        "status": {"short": "NS"},
+                    },
+                    "league": {"name": "Premier League", "season": 2026},
+                    "teams": {
+                        "home": {"name": "Arsenal"},
+                        "away": {"name": "Liverpool"},
+                    },
+                    "goals": {"home": None, "away": None},
+                }
+            ]
+        }
+
+        async def _fake_fetch(path, params=None):
+            return (fake_payload, 99, 100)
+
+        with patch.object(main_mod, "_fetch_api_football_json", side_effect=_fake_fetch):
+            resp = self.client.post("/api/v1/admin/jobs/sync_fixtures", headers=self.headers)
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertEqual(body["status"], "COMPLETED")
+        rows = main_mod.db.fetch_all("SELECT * FROM canonical_matches")
+        self.assertIn("999001", json.dumps(rows))
+
+    def test_https_enforced_on_authenticated_prediction_endpoints(self):
+        plain_http_headers = {
+            "Authorization": f"Bearer {self.admin_token}",
+            "X-Forwarded-Proto": "http",
+        }
+        resp = self.client.get("/api/v1/predictions", headers=plain_http_headers)
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("HTTPS", resp.text)
+
+
 if __name__ == "__main__":
     unittest.main()

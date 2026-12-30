@@ -6,14 +6,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.SportsSoccer
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -25,9 +26,13 @@ import com.example.viewmodel.OmegaUiState
 @Composable
 fun MatchDetailScreen(
     state: OmegaUiState,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onToggleSelection: (Fixture, MarketPrediction) -> Unit = { _, _ -> }
 ) {
     val fixture = state.selectedFixture
+    val selectedKeys = state.selectedPredictionsBasket
+        .map { "${it.first.id}::${it.second.marketName}::${it.second.selection}" }
+        .toSet()
 
     Scaffold(
         topBar = {
@@ -35,7 +40,7 @@ fun MatchDetailScreen(
                 title = { Text(fixture?.competition ?: "Match Analysis") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 }
             )
@@ -83,7 +88,7 @@ fun MatchDetailScreen(
                                 Text("Form: ${fixture.awayTeam.form.joinToString(" ")}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
                             }
                         }
-                        Divider(color = MaterialTheme.colorScheme.outlineVariant)
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
@@ -129,14 +134,25 @@ fun MatchDetailScreen(
             }
 
             items(fixture.predictions) { prediction ->
-                MarketPredictionRow(prediction)
+                val isSelected = selectedKeys.contains("${fixture.id}::${prediction.marketName}::${prediction.selection}")
+                MarketPredictionRow(
+                    prediction = prediction,
+                    isSelected = isSelected,
+                    onToggleSelection = { onToggleSelection(fixture, prediction) },
+                    testTag = "detail_basket_toggle_${fixture.id}_${prediction.marketName}_${prediction.selection}"
+                )
             }
         }
     }
 }
 
 @Composable
-fun MarketPredictionRow(prediction: MarketPrediction) {
+fun MarketPredictionRow(
+    prediction: MarketPrediction,
+    isSelected: Boolean = false,
+    onToggleSelection: () -> Unit = {},
+    testTag: String = ""
+) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
@@ -153,11 +169,23 @@ fun MarketPredictionRow(prediction: MarketPrediction) {
                 Text(prediction.selection, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold)
                 Text("Model: ${prediction.modelName}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
             }
-            Column(horizontalAlignment = Alignment.End) {
-                Text("${(prediction.probability * 100).toInt()}% Prob", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                Text("Odds: ${prediction.oddsDecimal}", style = MaterialTheme.typography.bodyMedium)
-                Badge(containerColor = MaterialTheme.colorScheme.tertiaryContainer) {
-                    Text(prediction.confidence, fontSize = 10.sp)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(horizontalAlignment = Alignment.End) {
+                    Text("${(prediction.probability * 100).toInt()}% Prob", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                    Text("Odds: ${prediction.oddsDecimal}", style = MaterialTheme.typography.bodyMedium)
+                    Badge(containerColor = MaterialTheme.colorScheme.tertiaryContainer) {
+                        Text(prediction.confidence, fontSize = 10.sp)
+                    }
+                }
+                IconButton(
+                    onClick = onToggleSelection,
+                    modifier = if (testTag.isNotBlank()) Modifier.testTag(testTag) else Modifier
+                ) {
+                    Icon(
+                        imageVector = if (isSelected) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                        contentDescription = if (isSelected) "Remove ${prediction.selection} from basket" else "Add ${prediction.selection} to basket",
+                        tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                    )
                 }
             }
         }

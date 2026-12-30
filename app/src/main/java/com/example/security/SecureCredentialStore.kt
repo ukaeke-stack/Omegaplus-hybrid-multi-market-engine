@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import androidx.core.content.edit
 import java.nio.charset.StandardCharsets
 import java.security.KeyStore
 import javax.crypto.Cipher
@@ -91,23 +92,23 @@ class SecureCredentialStore(context: Context) {
                 cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKeystoreSecretKey())
                 val iv = cipher.iv
                 val encrypted = cipher.doFinal(sanitized.toByteArray(StandardCharsets.UTF_8))
-                prefs.edit()
-                    .putString(keyCiphertext(providerId), Base64.encodeToString(encrypted, Base64.NO_WRAP))
-                    .putString(keyIv(providerId), Base64.encodeToString(iv, Base64.NO_WRAP))
-                    .putString(keyMasked(providerId), masked)
-                    .putString(keyStorageMode(providerId), STORAGE_MODE_KEYSTORE)
-                    .remove(keyFallback(providerId))
-                    .apply()
+                prefs.edit {
+                    putString(keyCiphertext(providerId), Base64.encodeToString(encrypted, Base64.NO_WRAP))
+                    putString(keyIv(providerId), Base64.encodeToString(iv, Base64.NO_WRAP))
+                    putString(keyMasked(providerId), masked)
+                    putString(keyStorageMode(providerId), STORAGE_MODE_KEYSTORE)
+                    remove(keyFallback(providerId))
+                }
             } else {
                 // Only reached in local JVM unit tests where AndroidKeyStore provider is unavailable.
                 val encoded = Base64.encodeToString(sanitized.toByteArray(StandardCharsets.UTF_8), Base64.NO_WRAP)
-                prefs.edit()
-                    .putString(keyFallback(providerId), encoded)
-                    .putString(keyMasked(providerId), masked)
-                    .putString(keyStorageMode(providerId), STORAGE_MODE_JVM_TEST)
-                    .remove(keyCiphertext(providerId))
-                    .remove(keyIv(providerId))
-                    .apply()
+                prefs.edit {
+                    putString(keyFallback(providerId), encoded)
+                    putString(keyMasked(providerId), masked)
+                    putString(keyStorageMode(providerId), STORAGE_MODE_JVM_TEST)
+                    remove(keyCiphertext(providerId))
+                    remove(keyIv(providerId))
+                }
             }
             true
         } catch (_: Exception) {
@@ -144,20 +145,20 @@ class SecureCredentialStore(context: Context) {
     }
 
     fun removeApiKey(providerId: String) {
-        prefs.edit()
-            .remove(keyCiphertext(providerId))
-            .remove(keyIv(providerId))
-            .remove(keyFallback(providerId))
-            .remove(keyMasked(providerId))
-            .remove(keyStorageMode(providerId))
-            .remove(keyLastSuccess(providerId))
-            .remove(keyLastError(providerId))
-            .remove(keyPlan(providerId))
-            .remove(keyAccountActive(providerId))
-            .remove(keyRateRemaining(providerId))
-            .remove(keyRateLimit(providerId))
-            .remove(keyRequestsToday(providerId))
-            .apply()
+        prefs.edit {
+            remove(keyCiphertext(providerId))
+            remove(keyIv(providerId))
+            remove(keyFallback(providerId))
+            remove(keyMasked(providerId))
+            remove(keyStorageMode(providerId))
+            remove(keyLastSuccess(providerId))
+            remove(keyLastError(providerId))
+            remove(keyPlan(providerId))
+            remove(keyAccountActive(providerId))
+            remove(keyRateRemaining(providerId))
+            remove(keyRateLimit(providerId))
+            remove(keyRequestsToday(providerId))
+        }
     }
 
     fun updateProviderTelemetry(
@@ -170,19 +171,19 @@ class SecureCredentialStore(context: Context) {
         rateLimitLimit: Int? = null,
         requestsToday: Int? = null
     ) {
-        val editor = prefs.edit()
-        if (lastSuccessTimestamp != null) editor.putString(keyLastSuccess(providerId), lastSuccessTimestamp)
-        if (lastError != null) {
-            editor.putString(keyLastError(providerId), redactSecrets(lastError, getApiKey(providerId)))
-        } else if (lastSuccessTimestamp != null) {
-            editor.remove(keyLastError(providerId))
+        prefs.edit {
+            if (lastSuccessTimestamp != null) putString(keyLastSuccess(providerId), lastSuccessTimestamp)
+            if (lastError != null) {
+                putString(keyLastError(providerId), redactSecrets(lastError, getApiKey(providerId)))
+            } else if (lastSuccessTimestamp != null) {
+                remove(keyLastError(providerId))
+            }
+            if (subscriptionPlan != null) putString(keyPlan(providerId), subscriptionPlan)
+            if (accountActive != null) putBoolean(keyAccountActive(providerId), accountActive)
+            if (rateLimitRemaining != null) putInt(keyRateRemaining(providerId), rateLimitRemaining)
+            if (rateLimitLimit != null) putInt(keyRateLimit(providerId), rateLimitLimit)
+            if (requestsToday != null) putInt(keyRequestsToday(providerId), requestsToday)
         }
-        if (subscriptionPlan != null) editor.putString(keyPlan(providerId), subscriptionPlan)
-        if (accountActive != null) editor.putBoolean(keyAccountActive(providerId), accountActive)
-        if (rateLimitRemaining != null) editor.putInt(keyRateRemaining(providerId), rateLimitRemaining)
-        if (rateLimitLimit != null) editor.putInt(keyRateLimit(providerId), rateLimitLimit)
-        if (requestsToday != null) editor.putInt(keyRequestsToday(providerId), requestsToday)
-        editor.apply()
     }
 
     fun getMetadata(providerId: String): ProviderCredentialMetadata {
@@ -214,13 +215,13 @@ class SecureCredentialStore(context: Context) {
     fun saveBackendProxyUrl(url: String): Boolean {
         val trimmed = url.trim().trimEnd('/')
         if (trimmed.isEmpty()) {
-            prefs.edit().remove(KEY_BACKEND_PROXY_URL).apply()
+            prefs.edit { remove(KEY_BACKEND_PROXY_URL) }
             return true
         }
         if (!trimmed.startsWith("https://", ignoreCase = true)) {
             return false
         }
-        prefs.edit().putString(KEY_BACKEND_PROXY_URL, trimmed).apply()
+        prefs.edit { putString(KEY_BACKEND_PROXY_URL, trimmed) }
         return true
     }
 
