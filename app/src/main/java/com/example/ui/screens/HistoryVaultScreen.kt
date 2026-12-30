@@ -56,87 +56,6 @@ fun HistoryVaultScreen(
             Text("Immutable, append-only ledger of published predictions, model provenance, and verified settlement outcomes.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.outline)
         }
 
-        item {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text("Authoritative Backend Vault", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text(
-                        "Backend records are separate from this device's local archive. They include persisted model provenance and settlement fields returned by the server.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.outline
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = onRefreshBackendHistory,
-                            enabled = !state.isLoadingBackendPredictionHistory
-                        ) {
-                            if (state.isLoadingBackendPredictionHistory) {
-                                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                            } else {
-                                Text("Refresh backend history")
-                            }
-                        }
-                        Text("Records: ${state.backendPredictionHistoryCount}", style = MaterialTheme.typography.labelMedium)
-                    }
-                    if (state.backendPredictionHistoryStatus.isNotBlank()) {
-                        Text(state.backendPredictionHistoryStatus, style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            }
-        }
-
-        item {
-            Text("Backend prediction records (${state.backendPredictionHistoryRows.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        }
-        if (state.backendPredictionHistoryRows.isEmpty()) {
-            item {
-                Text(
-                    "No backend history loaded. Refresh to retrieve persisted records; an empty result does not imply predictions were generated.",
-                    color = MaterialTheme.colorScheme.outline
-                )
-            }
-        } else {
-            items(
-                state.backendPredictionHistoryRows,
-                key = { row -> "backend-${row.optString("id", row.optString("prediction_id", row.toString().hashCode().toString()))}" }
-            ) { row ->
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(row.optString("competition", "Competition unavailable"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                            Text(row.optString("settlement_status", "PENDING"), style = MaterialTheme.typography.labelSmall)
-                        }
-                        Text(
-                            "${row.optString("home_team", "Home")} vs ${row.optString("away_team", "Away")}",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            "${row.optString("market_name", row.optString("market", "Market"))}: ${row.optString("selection", "Selection")}",
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        Text(
-                            "Probability: ${row.optString("probability", "—")} | Odds: ${row.optString("odds_decimal", "—")}",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                        Text(
-                            "Model: ${row.optString("model_id", "Unknown")} / ${row.optString("model_version", "—")}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.outline
-                        )
-                        Text(
-                            "Generated: ${row.optString("generated_at", "Timestamp unavailable")}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.outline
-                        )
-                    }
-                }
-            }
-        }
-
         // Search Bar
         item {
             OutlinedTextField(
@@ -247,5 +166,86 @@ fun HistoryVaultScreen(
                 }
             }
         }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("Authoritative Backend Vault", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Backend records are separate from this device's local archive. They include persisted model provenance and settlement fields returned by the server.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.outline
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = onRefreshBackendHistory,
+                            enabled = !state.isLoadingBackendPredictionHistory
+                        ) {
+                            if (state.isLoadingBackendPredictionHistory) {
+                                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                            } else {
+                                Text("Refresh backend history")
+                            }
+                        }
+                        Text("Records: ${state.backendPredictionHistoryCount}", style = MaterialTheme.typography.labelMedium)
+                    }
+                    if (state.backendPredictionHistoryStatus.isNotBlank()) {
+                        Text(state.backendPredictionHistoryStatus, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
+
+        item {
+            Text("Backend prediction records (${state.backendPredictionHistoryRows.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        }
+        if (state.backendPredictionHistoryRows.isEmpty()) {
+            item {
+                Text(
+                    "No backend history loaded. Refresh to retrieve persisted records; an empty result does not imply predictions were generated.",
+                    color = MaterialTheme.colorScheme.outline
+                )
+            }
+        } else {
+            items(
+                state.backendPredictionHistoryRows,
+                key = { row -> "backend-${row.optString("id", row.optString("prediction_id", row.toString().hashCode().toString()))}" }
+            ) { row ->
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(row.optString("competition", "Competition unavailable"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                            Text(row.optString("settlement_status", "PENDING"), style = MaterialTheme.typography.labelSmall)
+                        }
+                        Text(
+                            "${row.optString("home_team", "Home")} vs ${row.optString("away_team", "Away")}",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            "${row.optString("market_name", row.optString("market", "Market"))}: ${row.optString("selection", "Selection")}",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            "Probability: ${row.optString("probability", "—")} | Odds: ${row.optString("odds_decimal", "—")}",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Text(
+                            "Model: ${row.optString("model_id", "Unknown")} / ${row.optString("model_version", "—")}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.outline
+                        )
+                        Text(
+                            "Generated: ${row.optString("generated_at", "Timestamp unavailable")}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.outline
+                        )
+                    }
+                }
+            }
+        }
+
     }
 }
