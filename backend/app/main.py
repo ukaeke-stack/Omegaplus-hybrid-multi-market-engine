@@ -831,10 +831,13 @@ def model_catalog():
         f"SELECT DISTINCT family FROM model_versions WHERE trained_flag = {db.bool_literal(True)}"
     )
     trained_families = {r["family"] for r in db_trained}
-    for m in registry.list_models():
-        trained_families.add("DixonColes")
-        trained_families.add("DynamicElo")
-        trained_families.add("Poisson")
+    for model in registry.list_models():
+        # The current production artifact uses Poisson goal rates with a
+        # Dixon-Coles low-score adjustment. Elo ratings are retained as
+        # metadata but are not yet consumed by the prediction function, so
+        # do not report Dynamic Elo as an independently trained predictor.
+        if model.get("status") in {"Champion", "Challenger", "Archived"}:
+            trained_families.update({"DixonColes", "Poisson"})
     return {
         "catalog": build_model_catalog_status(trained_families),
         "available_engines": detect_optional_ml_engines(),
