@@ -691,8 +691,9 @@ class ApiFootballClient(
                         dateString = datePart,
                         status = status,
                         venue = venue,
-                        xGHome = 1.40,
-                        xGAway = 1.15,
+                        // API-Football fixtures do not provide expected goals. Zero is an unavailable sentinel.
+                        xGHome = 0.0,
+                        xGAway = 0.0,
                         providerSource = "API-Football v3",
                         providerFixtureId = fxId.toString(),
                         season = leagueObj.optInt("season", 0).takeIf { it > 0 }?.toString().orEmpty(),
