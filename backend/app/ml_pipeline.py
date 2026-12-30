@@ -238,6 +238,10 @@ def walk_forward_evaluate(samples: List[MatchSample], folds: int = 3) -> dict:
             status="Evaluation",
         )
         rep = evaluate_artifact(art, te)
+        # A fold with too little competition-supported holdout evidence is
+        # not counted as an executed validation fold.
+        if rep.sample_size < MIN_COMPETITION_MATCHES:
+            continue
         briers.append(rep.brier_score)
         losses.append(rep.log_loss)
         eces.append(rep.ece)
