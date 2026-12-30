@@ -905,6 +905,7 @@ def train_model(req: TrainRequest):
         samples,
         model_name=req.model_name,
         walk_forward_folds=wf["folds_executed"],
+        walk_forward_report=wf,
     )
     tuned_rho = artifact.rho_dixon_coles
 
