@@ -113,22 +113,21 @@ def build_model_catalog_status(trained_families: Optional[set[str]] = None) -> L
 
 
 def fit_dixon_coles_rho(train: List[MatchSample], attack: Dict[str, float], defense: Dict[str, float], avg_h: float, avg_a: float) -> float:
-    """Grid-searches rho in [-0.20, 0.05] minimizing log-loss on the training split."""
+    """Grid-search rho using three-class 1X2 log loss on the training split."""
     if len(train) < 10:
         return -0.11
     best_rho = -0.11
     best_ll = float("inf")
     for step in range(-20, 6):
         rho = round(step * 0.01, 2)
-        probs: List[float] = []
-        outs: List[int] = []
+        probability_rows: List[Tuple[float, float, float]] = []
+        outcomes: List[int] = []
         for m in train:
             hx = max(0.25, avg_h * attack.get(m.home_team, 1.0) * defense.get(m.away_team, 1.0))
             ax = max(0.25, avg_a * attack.get(m.away_team, 1.0) * defense.get(m.home_team, 1.0))
-            ph, _, _ = predict_1x2_probs(hx, ax, rho=rho)
-            probs.append(ph)
-            outs.append(1 if m.home_goals > m.away_goals else 0)
-        ll = compute_log_loss(probs, outs)
+            probability_rows.append(predict_1x2_probs(hx, ax, rho=rho))
+            outcomes.append(0 if m.home_goals > m.away_goals else (1 if m.home_goals == m.away_goals else 2))
+        ll = evaluate_multiclass_probabilities(probability_rows, outcomes).log_loss
         if ll < best_ll:
             best_ll = ll
             best_rho = rho
