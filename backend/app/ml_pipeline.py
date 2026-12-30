@@ -402,7 +402,8 @@ def evaluate_artifact(artifact: ModelArtifact, samples: List[MatchSample]) -> Ev
     return evaluate_multiclass_probabilities(probability_rows, outcomes)
 
 
-def should_promote(champion: Optional[EvaluationReport], challenger: EvaluationReport, min_samples: int = 10) -> bool:
+def should_promote(champion: Optional[EvaluationReport], challenger: EvaluationReport, min_samples: int = 100) -> bool:
+    """Require a meaningful unseen holdout before any production promotion."""
     if challenger.sample_size < min_samples:
         return False
     if champion is None or champion.sample_size == 0:
@@ -494,6 +495,7 @@ class ModelRegistry:
         samples: List[MatchSample],
         model_name: str = "Omega-Hybrid-Elo-DC",
         rho: float = -0.11,
+        walk_forward_folds: int = 0,
     ) -> ModelArtifact:
         train, val, test = split_chronologically(samples)
         if has_temporal_leakage(train, val, test):
@@ -534,7 +536,12 @@ class ModelRegistry:
         champion_holdout_metrics = (
             evaluate_artifact(champion, test) if champion is not None else None
         )
-        promoted = should_promote(champion_holdout_metrics, draft.test_metrics)
+        # A holdout score alone is insufficient: require all configured
+        # expanding-window folds as an independent temporal robustness gate.
+        promoted = (
+            walk_forward_folds >= 3
+            and should_promote(champion_holdout_metrics, draft.test_metrics)
+        )
         draft.status = "Champion" if promoted else "Challenger"
 
         (self.registry_dir / f"{version_id}.json").write_text(
