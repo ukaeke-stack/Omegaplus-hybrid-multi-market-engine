@@ -30,7 +30,7 @@ from fastapi.testclient import TestClient
 
 import app.main as main_mod
 from app.credentials import BackendCredentialVault, FernetCipherAdapter
-from app.ml_pipeline import ModelRegistry
+from app.ml_pipeline import MatchSample, ModelRegistry
 
 
 class _FakeAsyncClient:
@@ -112,6 +112,42 @@ class TestFastApiIntegration(unittest.TestCase):
         main_mod.db = self.old_db
         self.env_patcher.stop()
         self.tmp.cleanup()
+
+    def test_model_catalog_only_marks_promoted_champion_as_production_trained(self):
+        samples = []
+        teams = ["North", "South", "East", "West", "City", "United"]
+        for i in range(800):
+            samples.append(
+                MatchSample(
+                    match_id=f"catalog-{i}",
+                    kickoff_epoch=1_700_000_000 + i * 86_400,
+                    home_team=teams[i % len(teams)],
+                    away_team=teams[(i + 1) % len(teams)],
+                    home_goals=2 if i % 3 == 0 else (1 if i % 2 == 0 else 0),
+                    away_goals=1 if i % 4 == 0 else 0,
+                    league="Catalog League",
+                )
+            )
+
+        candidate = main_mod.registry.train_and_register(
+            samples, model_name="Not-Promoted", walk_forward_folds=2
+        )
+        self.assertEqual(candidate.status, "Challenger")
+        response = self.client.get("/api/v1/models/catalog", headers=self.https_headers)
+        self.assertEqual(response.status_code, 200)
+        catalog = {row["name"]: row for row in response.json()["catalog"]}
+        self.assertFalse(catalog["Poisson"]["trained"])
+        self.assertFalse(catalog["Dixon-Coles"]["trained"])
+
+        champion = main_mod.registry.train_and_register(
+            samples, model_name="Promoted", walk_forward_folds=3
+        )
+        self.assertEqual(champion.status, "Champion")
+        response = self.client.get("/api/v1/models/catalog", headers=self.https_headers)
+        catalog = {row["name"]: row for row in response.json()["catalog"]}
+        self.assertTrue(catalog["Poisson"]["trained"])
+        self.assertTrue(catalog["Dixon-Coles"]["trained"])
+        self.assertFalse(catalog["Dynamic Elo"]["trained"])
 
     def test_health_endpoint(self):
         resp = self.client.get("/health")
