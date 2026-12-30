@@ -584,7 +584,9 @@ async def af_fixtures(
                     data_provenance="API-Football v3",
                 )
             )
-        rep = ingest_matches(db, raw_inputs)
+        # This call is made only after the backend itself fetched the provider
+        # response. Public dataset-ingest requests cannot assert trusted chronology.
+        rep = ingest_matches(db, raw_inputs, trusted_server_observation=True)
         report = rep.__dict__
     return {"count": len(items), "rate_limit_remaining": rem, "rate_limit_limit": lim, "ingestion_report": report, "fixtures": items}
 
