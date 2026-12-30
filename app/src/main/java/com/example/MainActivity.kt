@@ -240,6 +240,9 @@ class MainActivity : ComponentActivity() {
                                     },
                                     onToggleSelection = { fixture, pred ->
                                         viewModel.togglePredictionSelection(fixture, pred)
+                                    },
+                                    onGenerateBackendPredictions = { fixture ->
+                                        viewModel.generateBackendPredictions(fixture)
                                     }
                                 )
                             }
@@ -255,9 +258,13 @@ class MainActivity : ComponentActivity() {
                             }
                             composable(Screen.HistoryVault.route) {
                                 val historicalPredictions by viewModel.historicalPredictions.collectAsState()
+                                LaunchedEffect(Unit) {
+                                    viewModel.refreshBackendPredictionHistory()
+                                }
                                 HistoryVaultScreen(
                                     state = uiState,
-                                    historicalPredictions = historicalPredictions
+                                    historicalPredictions = historicalPredictions,
+                                    onRefreshBackendHistory = { viewModel.refreshBackendPredictionHistory() }
                                 )
                             }
                             composable(Screen.BookingCentre.route) {
