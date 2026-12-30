@@ -313,7 +313,7 @@ class TestEndToEndPipeline(unittest.TestCase):
                 "away_team": "Chelsea",
                 "match_status": "NS",
                 "kickoff_timestamp": "2027-01-30T15:00:00Z",
-                "source_observation_timestamp": "2027-01-27T10:00:00Z",
+                "source_observation_timestamp": "2026-12-30T10:00:00Z",
             }
         )
 
