@@ -331,12 +331,63 @@ def fit_elo_and_poisson(
     return elo, attack, defense, round(avg_home, 4), round(avg_away, 4)
 
 
+def evaluate_multiclass_probabilities(
+    probability_rows: List[Tuple[float, float, float]],
+    outcomes: List[int],
+) -> EvaluationReport:
+    """Score 1X2 predictions as three mutually exclusive outcomes.
+
+    Brier is normalized by two so its range remains [0, 1]. ECE is top-label
+    calibration error. Outcome indexes are 0=home, 1=draw, 2=away.
+    """
+    if len(probability_rows) != len(outcomes):
+        raise ValueError("probability_rows and outcomes must have equal lengths")
+    if not probability_rows:
+        return EvaluationReport(0, 0.0, 0.0, 0.0, 0.0)
+
+    brier_total = 0.0
+    loss_total = 0.0
+    correct = 0
+    calibration_bins: List[List[Tuple[float, float]]] = [[] for _ in range(10)]
+    for index, (row, outcome) in enumerate(zip(probability_rows, outcomes)):
+        if outcome not in (0, 1, 2):
+            raise ValueError(f"outcomes[{index}] must be 0 (home), 1 (draw), or 2 (away)")
+        if len(row) != 3 or any(not math.isfinite(float(p)) or float(p) < 0.0 or float(p) > 1.0 for p in row):
+            raise ValueError(f"probability_rows[{index}] must contain three finite probabilities in [0, 1]")
+        if not math.isclose(sum(row), 1.0, rel_tol=1e-6, abs_tol=1e-6):
+            raise ValueError(f"probability_rows[{index}] must sum to one")
+        predicted = max(range(3), key=lambda item: row[item])
+        confidence = float(row[predicted])
+        is_correct = float(predicted == outcome)
+        target = [0.0, 0.0, 0.0]
+        target[outcome] = 1.0
+        brier_total += sum((float(row[i]) - target[i]) ** 2 for i in range(3)) / 2.0
+        loss_total += -math.log(max(float(row[outcome]), 1e-12))
+        correct += int(is_correct)
+        calibration_bins[min(int(confidence * 10), 9)].append((confidence, is_correct))
+
+    ece = 0.0
+    total = len(probability_rows)
+    for bucket in calibration_bins:
+        if bucket:
+            mean_confidence = sum(item[0] for item in bucket) / len(bucket)
+            mean_accuracy = sum(item[1] for item in bucket) / len(bucket)
+            ece += (len(bucket) / total) * abs(mean_confidence - mean_accuracy)
+
+    return EvaluationReport(
+        sample_size=total,
+        brier_score=round(brier_total / total, 4),
+        log_loss=round(loss_total / total, 4),
+        accuracy=round((correct / total) * 100.0, 2),
+        ece=round(ece, 4),
+    )
+
+
 def evaluate_artifact(artifact: ModelArtifact, samples: List[MatchSample]) -> EvaluationReport:
     if not samples:
         return EvaluationReport(0, 0.0, 0.0, 0.0, 0.0)
-    probs: List[float] = []
+    probability_rows: List[Tuple[float, float, float]] = []
     outcomes: List[int] = []
-    correct = 0
     for m in samples:
         h_att = artifact.team_attack.get(m.home_team, 1.0)
         h_def = artifact.team_defense.get(m.home_team, 1.0)
@@ -344,20 +395,12 @@ def evaluate_artifact(artifact: ModelArtifact, samples: List[MatchSample]) -> Ev
         a_def = artifact.team_defense.get(m.away_team, 1.0)
         h_xg = max(0.25, artifact.league_avg_home_goals * h_att * a_def)
         a_xg = max(0.25, artifact.league_avg_away_goals * a_att * h_def)
-        p_home, _, _ = predict_1x2_probs(h_xg, a_xg, rho=artifact.rho_dixon_coles)
-        outcome = 1 if m.home_goals > m.away_goals else 0
-        probs.append(p_home)
+        probabilities = predict_1x2_probs(h_xg, a_xg, rho=artifact.rho_dixon_coles)
+        outcome = 0 if m.home_goals > m.away_goals else (1 if m.home_goals == m.away_goals else 2)
+        probability_rows.append(probabilities)
         outcomes.append(outcome)
-        if (p_home >= 0.5) == (outcome == 1):
-            correct += 1
 
-    return EvaluationReport(
-        sample_size=len(samples),
-        brier_score=compute_brier(probs, outcomes),
-        log_loss=compute_log_loss(probs, outcomes),
-        accuracy=round((correct / len(samples)) * 100.0, 2),
-        ece=compute_ece(probs, outcomes),
-    )
+    return evaluate_multiclass_probabilities(probability_rows, outcomes)
 
 
 def should_promote(champion: Optional[EvaluationReport], challenger: EvaluationReport, min_samples: int = 10) -> bool:
