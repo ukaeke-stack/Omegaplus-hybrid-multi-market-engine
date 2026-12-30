@@ -93,6 +93,7 @@ class TestMlPipeline(unittest.TestCase):
             self.assertEqual(artifact.rho_dixon_coles, -0.07)
             self.assertNotEqual(artifact.rho_dixon_coles, 0.42)
             self.assertEqual(artifact.status, "Challenger")
+            self.assertEqual(artifact.family, "Poisson-DixonColes")
 
     def test_1x2_metrics_score_home_draw_and_away_as_three_classes(self):
         report = evaluate_multiclass_probabilities(
