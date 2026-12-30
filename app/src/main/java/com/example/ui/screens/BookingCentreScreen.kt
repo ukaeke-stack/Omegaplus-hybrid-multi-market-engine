@@ -53,6 +53,8 @@ fun BookingCentreScreen(
     val canCreateCode = state.selectedPredictionsBasket.isNotEmpty() &&
         state.backendBaseUrl.isNotBlank() &&
         state.sportybetAvailable &&
+        state.sportybetAuthorized &&
+        !state.sportybetWafBlocked &&
         !state.isGeneratingSportybetCode &&
         !state.isValidatingSportybet &&
         !validationFailed
@@ -225,7 +227,7 @@ fun BookingCentreScreen(
                         ) {
                             OutlinedButton(
                                 onClick = onValidateSelections,
-                                enabled = state.backendBaseUrl.isNotBlank() && state.sportybetAvailable && !state.isValidatingSportybet && !state.isGeneratingSportybetCode,
+                                enabled = state.backendBaseUrl.isNotBlank() && state.sportybetAvailable && state.sportybetAuthorized && !state.sportybetWafBlocked && !state.isValidatingSportybet && !state.isGeneratingSportybetCode,
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("sportybet_validate_button")
