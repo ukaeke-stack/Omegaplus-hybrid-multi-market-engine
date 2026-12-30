@@ -64,7 +64,7 @@ db = OmegaDatabase()
 db.run_migrations()
 vault = BackendCredentialVault(db=db)
 sportybet_client = SportyBetNigeriaClient(
-    base_url=os.environ.get("SPORTYBET_PARTNER_BASE_URL") or os.environ.get("SPORTYBET_BASE_URL", SPORTYBET_ORIGIN)
+    base_url=os.environ.get("SPORTYBET_API_BASE_URL") or os.environ.get("SPORTYBET_PARTNER_BASE_URL") or os.environ.get("SPORTYBET_BASE_URL", SPORTYBET_ORIGIN)
 )
 
 
