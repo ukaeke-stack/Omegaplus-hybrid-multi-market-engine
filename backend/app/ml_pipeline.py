@@ -511,7 +511,7 @@ class ModelRegistry:
         draft = ModelArtifact(
             version_id=version_id,
             model_name=model_name,
-            family="Hybrid-Elo-DixonColes",
+            family="Poisson-DixonColes",
             trained_at_epoch=int(time.time()),
             train_size=len(train),
             val_size=len(val),
