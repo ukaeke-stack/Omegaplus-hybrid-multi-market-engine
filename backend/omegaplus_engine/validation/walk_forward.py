@@ -70,8 +70,12 @@ def evaluate_over25_walk_forward(
     for row in outcomes:
         if not row.match_id or row.match_id in outcome_by_id:
             raise ValueError("outcome match_id values must be unique and non-empty")
-        _utc(row.kickoff_utc, "outcome kickoff_utc")
-        _utc(row.result_available_at_utc, "result_available_at_utc")
+        outcome_kickoff = _utc(row.kickoff_utc, "outcome kickoff_utc")
+        result_available = _utc(row.result_available_at_utc, "result_available_at_utc")
+        if result_available <= outcome_kickoff:
+            raise ValueError(
+                f"outcome {row.match_id} result must become available strictly after kickoff"
+            )
         if not isinstance(row.over_2_5, bool):
             raise ValueError("over_2_5 outcomes must be boolean")
         outcome_by_id[row.match_id] = row
