@@ -419,12 +419,16 @@ class TestEndToEndPipeline(unittest.TestCase):
         )
         evidence_events = main_mod.db.fetch_all(
             "SELECT source_observation_timestamp, result_availability_timestamp, trusted_server_observation "
-            "FROM raw_import_events WHERE source_provider = ? AND source_record_id = ? ORDER BY retrieved_timestamp",
+            "FROM raw_import_events WHERE source_provider = ? AND source_record_id = ?",
             ("API-Football v3", "fx-upcoming-1"),
         )
         self.assertEqual(len(evidence_events), 2)
-        self.assertIsNone(evidence_events[0]["result_availability_timestamp"])
-        self.assertEqual(evidence_events[1]["result_availability_timestamp"], "2026-05-01T17:02:00Z")
+        initial_event = next(e for e in evidence_events if e["result_availability_timestamp"] is None)
+        result_event = next(e for e in evidence_events if e["result_availability_timestamp"] is not None)
+        self.assertEqual(initial_event["source_observation_timestamp"], "2026-04-28T10:00:00Z")
+        self.assertEqual(result_event["source_observation_timestamp"], "2026-05-01T17:00:00Z")
+        self.assertEqual(result_event["result_availability_timestamp"], "2026-05-01T17:02:00Z")
+        self.assertEqual(result_event["trusted_server_observation"], 1)
 
         # 6. Automatic settlement pass & idempotency check
         s1 = self.client.post("/api/v1/settlements/run", headers=self.headers).json()
