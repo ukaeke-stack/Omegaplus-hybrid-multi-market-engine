@@ -42,10 +42,10 @@ class ApiFootballClient:
         opener: Callable = urlopen,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
-        key = api_key if api_key is not None else os.getenv("APIFOOTBALL_KEY")
+        key = api_key if api_key is not None else (os.getenv("API_FOOTBALL_KEY") or os.getenv("APIFOOTBALL_KEY"))
         if not isinstance(key, str) or not key.strip():
             raise ApiFootballError(
-                "API-Football key is missing. Set APIFOOTBALL_KEY in the service environment."
+                "API-Football key is missing. Configure it in the encrypted backend credential vault or set API_FOOTBALL_KEY as a server-side fallback secret."
             )
         if timeout <= 0 or max_retries < 0:
             raise ValueError("timeout must be positive and max_retries cannot be negative")
