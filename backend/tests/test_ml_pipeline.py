@@ -17,6 +17,7 @@ from app.ml_pipeline import (
     fit_dixon_coles_rho,
     fit_elo_and_poisson,
     fit_league_goal_baselines,
+    fit_home_away_team_strengths,
     predict_expected_goals,
     has_temporal_leakage,
     predict_1x2_probs,
@@ -165,6 +166,42 @@ class TestMlPipeline(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "30 are required"):
             predict_expected_goals(sparse_artifact, "League A", "Club One", "Club Two")
+
+    def test_venue_specific_strengths_are_competition_scoped_and_bounded(self):
+        samples = []
+        base = 1_700_000_000
+        for i in range(40):
+            samples.append(
+                MatchSample(
+                    match_id=f"venue-a-{i}",
+                    kickoff_epoch=base + i * 86_400,
+                    home_team="North FC",
+                    away_team="South FC",
+                    home_goals=3 if i >= 20 else 2,
+                    away_goals=0,
+                    league="Premier Example",
+                )
+            )
+            samples.append(
+                MatchSample(
+                    match_id=f"venue-b-{i}",
+                    kickoff_epoch=base + i * 86_400 + 1,
+                    home_team="South FC",
+                    away_team="North FC",
+                    home_goals=1,
+                    away_goals=0 if i >= 20 else 1,
+                    league="Premier Example",
+                )
+            )
+        rates = fit_league_goal_baselines(samples)
+        home_attack, away_attack, home_defense, away_defense = fit_home_away_team_strengths(samples, rates)
+        north = "premier example::north"
+        south = "premier example::south"
+        for strengths in (home_attack, away_attack, home_defense, away_defense):
+            self.assertIn(north, strengths)
+            self.assertIn(south, strengths)
+            self.assertTrue(all(0.35 <= value <= 2.5 for value in strengths.values()))
+        self.assertNotEqual(home_attack[north], away_attack[north])
 
     def test_registry_fits_rho_on_training_partition_only(self):
         with tempfile.TemporaryDirectory() as tmp:
