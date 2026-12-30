@@ -9,7 +9,7 @@ Important architecture & honesty guarantees:
 - Rejects unsupported markets, missing events, started fixtures, inactive outcomes, and
   duplicate selections cleanly with structured diagnostics.
 - Never fabricates fallback booking codes (zero fake/local codes).
-- Never auto-retries an ambiguous POST /api/ng/orders/share network timeout.
+- Never auto-retries an ambiguous POST /api/{self.region}/orders/share network timeout.
 - Never accepts, stores, or transmits SportyBet account passwords, OTPs, PINs, or stakes.
 """
 
@@ -322,6 +322,9 @@ class SportyBetNigeriaClient:
         if not clean_base.startswith("https://"):
             raise ValueError("SportyBet Nigeria client requires HTTPS origin.")
         self.base_url = clean_base
+        self.region = os.environ.get("SPORTYBET_REGION", "ng").strip().lower() or "ng"
+        if not re.fullmatch(r"[a-z]{2}", self.region):
+            raise ValueError("SPORTYBET_REGION must be a two-letter region code.")
         self._client_factory = client_factory
         self._min_interval_sec = max(0.0, min_request_interval_sec)
         self._last_request_monotonic = 0.0
@@ -463,7 +466,7 @@ class SportyBetNigeriaClient:
             )
 
         await self._throttle()
-        url = f"{self.base_url}/api/ng/factsCenter/popularAndSportList"
+        url = f"{self.base_url}/api/{self.region}/factsCenter/popularAndSportList"
         try:
             async with self._build_client() as client:
                 resp = await client.get(url, params={"sportId": SPORTYBET_SPORT_ID_FOOTBALL})
@@ -528,7 +531,7 @@ class SportyBetNigeriaClient:
         async with self._build_client() as client:
             for page_num in range(1, max_pages + 1):
                 await self._throttle()
-                url = f"{self.base_url}/api/ng/factsCenter/pcUpcomingEvents"
+                url = f"{self.base_url}/api/{self.region}/factsCenter/pcUpcomingEvents"
                 resp = await client.get(
                     url,
                     params={
@@ -554,7 +557,7 @@ class SportyBetNigeriaClient:
 
     async def fetch_event_detail(self, event_id: str) -> Optional[dict[str, Any]]:
         await self._throttle()
-        url = f"{self.base_url}/api/ng/factsCenter/event"
+        url = f"{self.base_url}/api/{self.region}/factsCenter/event"
         async with self._build_client() as client:
             resp = await client.get(url, params={"eventId": event_id, "productId": "3"})
         data = self._parse_json_or_raise_waf(resp, "factsCenter/event")
@@ -937,10 +940,10 @@ class SportyBetNigeriaClient:
             )
 
         await self._throttle()
-        url = f"{self.base_url}/api/ng/orders/share"
+        url = f"{self.base_url}/api/{self.region}/orders/share"
         payload = {"selections": [v.to_share_item() for v in validated]}
 
-        # CRITICAL: Never auto-retry POST /api/ng/orders/share on network timeout/ambiguity.
+        # CRITICAL: Never auto-retry POST /api/{self.region}/orders/share on network timeout/ambiguity.
         try:
             async with self._build_client() as client:
                 resp = await client.post(url, json=payload)
@@ -1026,7 +1029,7 @@ class SportyBetNigeriaClient:
         if not clean_code or not re.fullmatch(r"[A-Za-z0-9_-]{4,24}", clean_code):
             raise SportyBetError("Invalid SportyBet share code format.", status_code="INVALID_SHARE_CODE", http_status=400)
         await self._throttle()
-        url = f"{self.base_url}/api/ng/orders/share/{clean_code}"
+        url = f"{self.base_url}/api/{self.region}/orders/share/{clean_code}"
         async with self._build_client() as client:
             resp = await client.get(url)
         data = self._parse_json_or_raise_waf(resp, f"orders/share/{clean_code}")
