@@ -60,3 +60,12 @@ use its output as evidence of model accuracy until a verified input pipeline,
 Android integration, and chronological evaluation are implemented and tested.
 
 The production `POST /api/v1/predictions/generate` route is stricter: it rejects caller-supplied expected-goal overrides and returns HTTP 424 when no trained champion is promoted. This prevents caller-provided rates or an untrained baseline from being persisted as a production prediction.
+
+
+## Model fitting and 1X2 evaluation safeguards
+
+The champion/challenger registry fits Dixon-Coles rho only from the chronological training partition. A rho value calculated from the complete dataset is not accepted as a fitted model parameter; validation and test outcomes remain outside parameter fitting.
+
+The 1X2 evaluation now scores home win, draw and away win as three mutually exclusive classes. Brier score is the three-class score normalized to a 0–1 range; log loss uses the probability assigned to the actual class; accuracy uses the highest-probability class; ECE is top-label calibration error. These metrics must not be interpreted as binary home-win-versus-not-home-win scores.
+
+The walk-forward report remains a separate expanding-window evaluation. A model is not production-validated merely because it trained or obtained a registry status; sample size, chronological evidence, out-of-sample metrics and promotion rules still apply.
