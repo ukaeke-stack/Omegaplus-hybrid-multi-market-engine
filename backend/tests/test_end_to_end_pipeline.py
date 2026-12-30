@@ -24,6 +24,7 @@ from app.logging_utils import redact_log_text
 from app.markets import AuxiliaryStatsInput, generate_multi_market_predictions, monte_carlo_1x2
 from app.ml_pipeline import ModelRegistry
 from app.settlement import evaluate_selection
+from app.truth_engine import RawMatchInput, ingest_matches
 
 
 class TestEndToEndPipeline(unittest.TestCase):
@@ -171,13 +172,13 @@ class TestEndToEndPipeline(unittest.TestCase):
             }
         )
 
-        ing = self.client.post(
-            "/api/v1/datasets/ingest",
-            headers=self.headers,
-            json={"source_name": "TruthTest", "source_version": "1.0", "matches": matches},
+        # This test invokes the internal trusted-ingestion boundary directly.
+        # Public /datasets/ingest callers cannot self-assert trusted timestamps.
+        rep = ingest_matches(
+            main_mod.db,
+            [RawMatchInput(**row) for row in matches],
+            trusted_server_observation=True,
         )
-        self.assertEqual(ing.status_code, 200)
-        rep = ing.json()["truth_engine_report"]
         self.assertEqual(rep["training_eligible"], 80)
         self.assertEqual(rep["statistically_usable"], 1)
         self.assertEqual(rep["imported_only"], 1)
@@ -293,7 +294,7 @@ class TestEndToEndPipeline(unittest.TestCase):
         ov = self.client.get("/api/v1/admin/overview", headers=self.headers).json()
         self.assertEqual(ov["counts"]["raw_imported_records"], 84)
         self.assertEqual(ov["counts"]["validated_canonical_records"], 82)
-        self.assertEqual(ov["counts"]["chronologically_eligible_training_records"], 81)
+        self.assertEqual(ov["counts"]["chronologically_eligible_training_records"], 80)
         self.assertIsNotNone(ov["roi_pct"])
         self.assertEqual(ov["last_training"]["status"], "Champion")
 
