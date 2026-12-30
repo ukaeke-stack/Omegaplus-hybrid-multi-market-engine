@@ -730,8 +730,8 @@ def generate_predictions(req: GeneratePredictionsRequest):
         )
 
     fixture = db.fetch_one(
-        "SELECT id, kickoff_timestamp, source_observation_timestamp, match_status "
-        "FROM canonical_matches WHERE id = ?",
+        "SELECT id, kickoff_timestamp, source_observation_timestamp, match_status, "
+        "competition, home_team, away_team FROM canonical_matches WHERE id = ?",
         (req.fixture_id,),
     )
     if fixture is None:
@@ -741,6 +741,9 @@ def generate_predictions(req: GeneratePredictionsRequest):
         fixture,
         generated_at_utc=generated_at,
         requested_kickoff_timestamp=req.kickoff_timestamp,
+        requested_competition=req.competition,
+        requested_home_team=req.home_team,
+        requested_away_team=req.away_team,
         model_trained_at_epoch=getattr(champ, "trained_at_epoch", None),
     )
     if not valid:
