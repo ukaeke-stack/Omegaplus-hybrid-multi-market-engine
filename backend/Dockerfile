@@ -6,6 +6,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app ./app
+COPY omegaplus_engine ./omegaplus_engine
 COPY migrations ./migrations
 
 ENV OMEGA_REGISTRY_DIR=/data/registry
