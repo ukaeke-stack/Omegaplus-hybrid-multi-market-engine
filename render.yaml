@@ -1,6 +1,7 @@
 # Render Blueprint for OMEGAPLUS HYBRID Backend & PostgreSQL
 # Docs: https://render.com/docs/blueprint-spec
 # NOTE: Do NOT commit real secrets. Set CREDENTIAL_ENC_KEY in Render Dashboard
+# Free plans are preview-only: the database expires after 30 days and web filesystems are ephemeral.
 # using: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 
 services:
