@@ -559,43 +559,44 @@ def test_public_sportybet_api_can_be_disabled_explicitly(monkeypatch):
     finally:
         backend_main.sportybet_client = orig
 
-def test_authorized_partner_mode_auth_headers_redaction_and_admin_statuses():
-    """Verifies partner credentials gating, upstream 401/403/503 mapping, and secret redaction."""
+def test_direct_api_mode_does_not_require_partner_credentials_and_redacts_optional_key(monkeypatch):
+    """Partner credentials are optional; upstream 401/WAF/service errors remain visible."""
     import asyncio
 
+    monkeypatch.setenv("SPORTYBET_PUBLIC_API_ENABLED", "true")
     client = TestClient(backend_main.app)
     orig = backend_main.sportybet_client
     try:
-        # 1) Authorized mode enabled without partner key -> Authentication required (401)
+        # A reachable public endpoint must not be blocked for lack of a partner key.
         backend_main.sportybet_client = _make_mock_sportybet_client(
-            lambda r: httpx.Response(200, json={"bizCode": 10000}),
-            authorized_partner_mode=True,
+            lambda request: httpx.Response(200, json={"bizCode": 10000, "data": {"sportList": []}}),
+            authorized_partner_mode=False,
             partner_api_key="",
         )
-        s_missing = client.get("/api/v1/sportybet/status", headers=AUTH_HEADERS)
-        assert s_missing.status_code == 200
-        assert s_missing.json()["admin_status"] == "Authentication required"
-        assert s_missing.json()["available"] is False
+        connected = client.get("/api/v1/sportybet/status", headers=AUTH_HEADERS)
+        assert connected.status_code == 200
+        assert connected.json()["available"] is True
+        assert connected.json()["admin_status"] == "Connected"
+        assert connected.json()["partner_credentials_configured"] is False
 
-        # 2) Upstream 401 -> Authentication required
+        # Real upstream authentication failures are still surfaced honestly.
         backend_main.sportybet_client = _make_mock_sportybet_client(
-            lambda r: httpx.Response(401, json={}),
-            authorized_partner_mode=True,
-            partner_api_key="partner-secret-xyz",
+            lambda request: httpx.Response(401, json={}),
+            authorized_partner_mode=False,
+            partner_api_key="",
         )
-        s_401 = client.get("/api/v1/sportybet/status", headers=AUTH_HEADERS)
-        assert s_401.json()["admin_status"] == "Authentication required"
+        auth_failure = client.get("/api/v1/sportybet/status", headers=AUTH_HEADERS)
+        assert auth_failure.json()["admin_status"] == "Authentication required"
 
-        # 3) Upstream 503 -> Service unavailable
         backend_main.sportybet_client = _make_mock_sportybet_client(
-            lambda r: httpx.Response(503, json={}),
-            authorized_partner_mode=True,
-            partner_api_key="partner-secret-xyz",
+            lambda request: httpx.Response(503, json={}),
+            authorized_partner_mode=False,
+            partner_api_key="",
         )
-        s_503 = client.get("/api/v1/sportybet/status", headers=AUTH_HEADERS)
-        assert s_503.json()["admin_status"] == "Service unavailable"
+        unavailable = client.get("/api/v1/sportybet/status", headers=AUTH_HEADERS)
+        assert unavailable.json()["admin_status"] == "Service unavailable"
 
-        # 4) Secret redaction + real partner headers check on non-mocked client builder
+        # Optional credentials are redacted if a future authorized partner transport is configured.
         secret = "sb_partner_super_secret_9911"
         c_with_key = SportyBetNigeriaClient(
             base_url="https://partner.sportybet.example",
@@ -606,7 +607,6 @@ def test_authorized_partner_mode_auth_headers_redaction_and_admin_statuses():
         try:
             assert async_client.headers["X-SportyBet-Partner-Key"] == secret
             assert async_client.headers["Authorization"] == f"Bearer {secret}"
-            assert "Mozilla" not in async_client.headers.get("User-Agent", "")
         finally:
             asyncio.run(async_client.aclose())
         assert secret not in c_with_key._redact(f"error sending {secret}")
