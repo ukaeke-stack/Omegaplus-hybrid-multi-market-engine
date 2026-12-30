@@ -30,7 +30,7 @@ from fastapi.testclient import TestClient
 
 import app.main as main_mod
 from app.credentials import BackendCredentialVault, FernetCipherAdapter
-from app.ml_pipeline import MatchSample, ModelRegistry
+from app.ml_pipeline import EvaluationReport, MatchSample, ModelRegistry
 
 
 class _FakeAsyncClient:
@@ -139,9 +139,18 @@ class TestFastApiIntegration(unittest.TestCase):
         self.assertFalse(catalog["Poisson"]["trained"])
         self.assertFalse(catalog["Dixon-Coles"]["trained"])
 
-        champion = main_mod.registry.train_and_register(
-            samples, model_name="Promoted", walk_forward_folds=3
-        )
+        passing_metrics = EvaluationReport(120, 0.10, 0.20, 75.0, 0.05)
+        with patch("app.ml_pipeline.evaluate_artifact", return_value=passing_metrics):
+            champion = main_mod.registry.train_and_register(
+                samples,
+                model_name="Promoted",
+                walk_forward_folds=3,
+                walk_forward_report={
+                    "mean_brier": 0.20,
+                    "mean_log_loss": 0.90,
+                    "mean_ece": 0.10,
+                },
+            )
         self.assertEqual(champion.status, "Champion")
         response = self.client.get("/api/v1/models/catalog", headers=self.https_headers)
         catalog = {row["name"]: row for row in response.json()["catalog"]}
