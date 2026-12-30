@@ -98,6 +98,7 @@ data class OmegaUiState(
     val backendPredictionRows: List<org.json.JSONObject> = emptyList(),
     val backendPredictionHistoryRows: List<org.json.JSONObject> = emptyList(),
     val backendPredictionHistoryCount: Int = 0,
+    val backendPredictionHistoryStatus: String = "",
     val isLoadingBackendPredictionHistory: Boolean = false,
     val isLoadingBackendOverview: Boolean = false,
     // Competition & Coverage stats
@@ -1547,7 +1548,7 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
         limit: Int = 100
     ) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoadingBackendPredictionHistory = true) }
+            _uiState.update { it.copy(isLoadingBackendPredictionHistory = true, backendPredictionHistoryStatus = "Loading backend history...") }
             val result = backendClient.fetchPredictionHistory(
                 baseUrl = credentialStore.getBackendProxyUrl(),
                 bearerToken = credentialStore.getBackendAuthToken(),
@@ -1560,9 +1561,9 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update {
                 it.copy(
                     isLoadingBackendPredictionHistory = false,
-                    backendPredictionHistoryRows = if (result.isSuccess) result.predictions else emptyList(),
-                    backendPredictionHistoryCount = if (result.isSuccess) result.count else 0,
-                    backendPredictionStatus = result.message
+                    backendPredictionHistoryRows = if (result.isSuccess) result.predictions else it.backendPredictionHistoryRows,
+                    backendPredictionHistoryCount = if (result.isSuccess) result.count else it.backendPredictionHistoryCount,
+                    backendPredictionHistoryStatus = result.message
                 )
             }
         }
