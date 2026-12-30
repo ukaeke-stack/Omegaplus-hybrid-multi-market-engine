@@ -550,11 +550,12 @@ async def af_fixtures(
     date: Optional[str] = None,
     from_date: Optional[str] = Query(default=None, alias="from"),
     to_date: Optional[str] = Query(default=None, alias="to"),
+    page: int = Query(default=1, ge=1),
     ingest: bool = True,
 ):
     data, rem, lim = await _fetch_api_football_json(
         "fixtures",
-        {"league": league, "season": season, "date": date, "from": from_date, "to": to_date},
+        {"league": league, "season": season, "date": date, "from": from_date, "to": to_date, "page": page},
     )
     items = data.get("response") or []
     report = None
