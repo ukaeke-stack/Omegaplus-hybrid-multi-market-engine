@@ -457,9 +457,9 @@ class TestEndToEndPipeline(unittest.TestCase):
 
         # 7. Admin overview reports real counts & ROI
         ov = self.client.get("/api/v1/admin/overview", headers=self.headers).json()
-        self.assertEqual(ov["counts"]["raw_imported_records"], 84)
-        self.assertEqual(ov["counts"]["validated_canonical_records"], 82)
-        self.assertEqual(ov["counts"]["chronologically_eligible_training_records"], 81)
+        self.assertEqual(ov["counts"]["raw_imported_records"], 804)
+        self.assertEqual(ov["counts"]["validated_canonical_records"], 802)
+        self.assertEqual(ov["counts"]["chronologically_eligible_training_records"], 801)
         self.assertIsNotNone(ov["roi_pct"])
         self.assertEqual(ov["last_training"]["status"], "Champion")
 
