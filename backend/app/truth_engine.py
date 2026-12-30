@@ -4,8 +4,8 @@ Football Data Truth Engine for OMEGAPLUS HYBRID.
 Separates data strictly into 5 auditable stages:
 1. raw_imports (immutable raw payload + SHA-256 hash)
 2. canonical_matches (validated, deduplicated, fingerprint-reconciled)
-3. TRAINING_ELIGIBLE (strict: exact kickoff timestamp + valid FT score + provenance
-   + source observation timestamp — never invents missing timestamps!)
+3. TRAINING_ELIGIBLE (strict: exact kickoff + valid FT score + provenance +
+   pre-kickoff source observation + post-kickoff result availability — never invents timestamps!)
 4. predictions_vault (append-only published predictions)
 5. settlements (market-specific win/loss/push/void outcomes)
 """
