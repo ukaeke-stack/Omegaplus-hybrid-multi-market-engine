@@ -4,7 +4,9 @@ import unittest
 from unittest.mock import patch
 
 from app.ml_pipeline import (
+    EvaluationReport,
     MatchSample,
+    ModelArtifact,
     ModelRegistry,
     build_model_catalog_status,
     compute_brier,
@@ -14,6 +16,8 @@ from app.ml_pipeline import (
     evaluate_multiclass_probabilities,
     fit_dixon_coles_rho,
     fit_elo_and_poisson,
+    fit_league_goal_baselines,
+    predict_expected_goals,
     has_temporal_leakage,
     predict_1x2_probs,
     split_chronologically,
@@ -77,6 +81,59 @@ class TestMlPipeline(unittest.TestCase):
         self.assertEqual(score.call_count, 26)
         outcomes = score.call_args_list[0].args[1]
         self.assertEqual(set(outcomes), {0, 1, 2})
+
+    def test_competition_goal_baselines_and_team_strengths_are_isolated(self):
+        samples = []
+        for league, home_goals, away_goals in [
+            ("League A", 1, 0),
+            ("League B", 3, 2),
+        ]:
+            for i in range(60):
+                samples.append(
+                    MatchSample(
+                        match_id=f"{league}-{i}",
+                        kickoff_epoch=1_700_000_000 + i * 86_400,
+                        home_team="Club One" if i % 2 == 0 else "Club Two",
+                        away_team="Club Two" if i % 2 == 0 else "Club One",
+                        home_goals=home_goals,
+                        away_goals=away_goals,
+                        league=league,
+                    )
+                )
+
+        _, attack, defense, avg_home, avg_away = fit_elo_and_poisson(samples)
+        baselines = fit_league_goal_baselines(samples)
+        self.assertEqual(baselines["League A"]["home"], 1.0)
+        self.assertEqual(baselines["League B"]["home"], 3.0)
+        self.assertIn("league a::club one", attack)
+        self.assertIn("league b::club one", attack)
+        self.assertNotEqual(attack["league a::club one"], attack["league b::club one"])
+
+        artifact = ModelArtifact(
+            version_id="league-test",
+            model_name="League-Isolated",
+            family="Poisson-DixonColes",
+            trained_at_epoch=1_700_000_000,
+            train_size=len(samples),
+            val_size=0,
+            test_size=0,
+            home_advantage_elo=65.0,
+            rho_dixon_coles=-0.11,
+            league_avg_home_goals=avg_home,
+            league_avg_away_goals=avg_away,
+            league_goal_rates=baselines,
+            team_attack=attack,
+            team_defense=defense,
+            team_elo={},
+            test_metrics=EvaluationReport(0, 0.0, 0.0, 0.0, 0.0),
+            status="Challenger",
+        )
+        league_a_xg = predict_expected_goals(artifact, "League A", "Club One", "Club Two")
+        league_b_xg = predict_expected_goals(artifact, "League B", "Club One", "Club Two")
+        self.assertGreater(league_b_xg[0], league_a_xg[0])
+        self.assertGreater(league_b_xg[1], league_a_xg[1])
+        with self.assertRaises(ValueError):
+            predict_expected_goals(artifact, "Unseen League", "Club One", "Club Two")
 
     def test_registry_fits_rho_on_training_partition_only(self):
         with tempfile.TemporaryDirectory() as tmp:
