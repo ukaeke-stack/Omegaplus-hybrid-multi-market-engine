@@ -18,9 +18,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         HistoricalMatchEntity::class,
         ProviderStateEntity::class,
         ModelVersionEntity::class,
-        TrainingJobEntity::class
+        TrainingJobEntity::class,
+        SelectionBasketEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class OmegaDatabase : RoomDatabase() {
@@ -209,6 +210,57 @@ abstract class OmegaDatabase : RoomDatabase() {
             }
         }
 
+
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `selection_basket` (
+                        `id` TEXT NOT NULL,
+                        `fixtureId` TEXT NOT NULL,
+                        `competition` TEXT NOT NULL,
+                        `homeTeamId` TEXT NOT NULL,
+                        `homeTeamName` TEXT NOT NULL,
+                        `homeTeamShortName` TEXT NOT NULL,
+                        `homeTeamLogoUrl` TEXT NOT NULL,
+                        `homeTeamLeaguePosition` INTEGER NOT NULL,
+                        `homeTeamFormCsv` TEXT NOT NULL,
+                        `awayTeamId` TEXT NOT NULL,
+                        `awayTeamName` TEXT NOT NULL,
+                        `awayTeamShortName` TEXT NOT NULL,
+                        `awayTeamLogoUrl` TEXT NOT NULL,
+                        `awayTeamLeaguePosition` INTEGER NOT NULL,
+                        `awayTeamFormCsv` TEXT NOT NULL,
+                        `kickoffTime` TEXT NOT NULL,
+                        `dateString` TEXT NOT NULL,
+                        `fixtureStatus` TEXT NOT NULL,
+                        `scoreHome` INTEGER,
+                        `scoreAway` INTEGER,
+                        `venue` TEXT NOT NULL,
+                        `xGHome` REAL NOT NULL,
+                        `xGAway` REAL NOT NULL,
+                        `isLiveData` INTEGER NOT NULL,
+                        `providerSource` TEXT NOT NULL,
+                        `marketName` TEXT NOT NULL,
+                        `selection` TEXT NOT NULL,
+                        `probability` REAL NOT NULL,
+                        `oddsDecimal` REAL NOT NULL,
+                        `modelName` TEXT NOT NULL,
+                        `confidence` TEXT NOT NULL,
+                        `predictionStatus` TEXT NOT NULL,
+                        `settledResult` TEXT,
+                        `selectedAt` TEXT NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_selection_basket_fixtureId_marketName_selection` " +
+                        "ON `selection_basket` (`fixtureId`, `marketName`, `selection`)"
+                )
+            }
+        }
+
         fun getDatabase(context: Context): OmegaDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -216,7 +268,7 @@ abstract class OmegaDatabase : RoomDatabase() {
                     OmegaDatabase::class.java,
                     "omegaplus_database"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                 INSTANCE = instance
                 instance
