@@ -376,7 +376,7 @@ class OmegaDatabase:
                         conn.execute(
                             "INSERT INTO raw_import_events (id, source_provider, source_record_id, source_version, payload_json, sha256_hash, retrieved_timestamp, source_observation_timestamp, result_availability_timestamp, validation_status, validation_errors, trusted_server_observation) "
                             "SELECT 'legacy-' || id, source_provider, source_record_id, source_version, payload_json, sha256_hash, retrieved_timestamp, source_observation_timestamp, NULL, validation_status, validation_errors, 0 "
-                            "FROM raw_imports ON CONFLICT (source_provider, source_record_id, sha256_hash) DO NOTHING"
+                            "FROM raw_imports WHERE 1 ON CONFLICT (source_provider, source_record_id, sha256_hash) DO NOTHING"
                         )
                         conn.execute(
                             "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
