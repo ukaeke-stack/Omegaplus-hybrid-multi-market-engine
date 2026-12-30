@@ -69,6 +69,7 @@ fun PredictionCentreScreen(
                 }
             }
         }
+        if (providerFixtures.isNotEmpty()) {
         item {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
                 Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -116,6 +117,7 @@ fun PredictionCentreScreen(
                     }
                 }
             }
+        }
         }
         item {
             Text("Existing local predictions (${allPredictions.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
