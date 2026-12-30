@@ -80,6 +80,44 @@ class TestEndToEndPipeline(unittest.TestCase):
         self.assertFalse(body["database"]["postgres_connected"])
         self.assertIn("001_initial_schema", body["database"]["migrations"])
 
+    def test_public_dataset_ingest_cannot_self_assert_training_chronology(self):
+        response = self.client.post(
+            "/api/v1/datasets/ingest",
+            headers=self.headers,
+            json={
+                "source_name": "UntrustedUpload",
+                "source_version": "1.0",
+                "matches": [
+                    {
+                        "provider": "ClaimedProvider",
+                        "provider_match_id": "claimed-match-1",
+                        "competition": "Premier League",
+                        "season": "2026",
+                        "home_team": "Arsenal",
+                        "away_team": "Chelsea",
+                        "match_status": "FT",
+                        "kickoff_timestamp": "2026-06-01T15:00:00Z",
+                        "ft_home": 2,
+                        "ft_away": 1,
+                        "source_observation_timestamp": "2026-06-01T10:00:00Z",
+                        "result_availability_timestamp": "2026-06-01T17:02:00Z",
+                    }
+                ],
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        report = response.json()["truth_engine_report"]
+        self.assertEqual(report["training_eligible"], 0)
+        self.assertEqual(report["statistically_usable"], 1)
+
+        train_response = self.client.post(
+            "/api/v1/models/train",
+            headers=self.headers,
+            json={"model_name": "Must-Remain-Untrained"},
+        )
+        self.assertEqual(train_response.status_code, 400)
+        self.assertIn("At least 20 chronologically ordered eligible matches", train_response.json()["detail"])
+
     def test_full_lifecycle_ingest_predict_settle_train_and_admin_overview(self):
         # 1. Ingest 80 synthetic historical matches (only inside temp test DB!)
         #    so the 15% chronological holdout (12 matches) meets min_samples=10
