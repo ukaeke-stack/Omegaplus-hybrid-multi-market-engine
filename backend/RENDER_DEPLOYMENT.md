@@ -103,3 +103,8 @@ These are fitted statistical features, not proof of predictive performance. They
 A model is not promoted merely because a training job completed or three walk-forward folds were attempted. Every fold must produce at least 30 supported holdout observations, and the three-fold aggregate must beat the non-informative uniform 1X2 reference (normalized multiclass Brier below 1/3 and log loss below ln(3)), with top-label ECE no greater than 0.20. The final chronological holdout must independently contain at least 100 supported observations and pass the same skill and calibration limits.
 
 When an incumbent exists, the challenger and incumbent are scored on the exact same holdout. The challenger must improve Brier by at least 0.005 and must not worsen log loss. If the candidate fails any gate, it remains a Challenger and the existing Champion is retained. The model-training API passes the measured walk-forward report into the registry; a caller-supplied fold count alone cannot authorize promotion.
+
+
+## Simultaneous kickoff isolation
+
+Chronological train/validation/test partitions and expanding-window folds now treat every match sharing the exact same kickoff epoch as one indivisible time group. This prevents simultaneous fixtures from being split across training and evaluation, where one match's result could otherwise influence the fitted team strengths used to evaluate another match at the same kickoff instant. Temporal leakage checks reject equal as well as reversed partition boundaries. Training is rejected when there are not at least three distinct kickoff-time groups to form independent train, validation and test partitions.
