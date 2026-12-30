@@ -204,3 +204,45 @@ data class TrainingJobEntity(
     val logLoss: Double? = null,
     val notes: String = ""
 )
+
+
+@Entity(
+    tableName = "selection_basket",
+    indices = [Index(value = ["fixtureId", "marketName", "selection"], unique = true)]
+)
+data class SelectionBasketEntity(
+    @PrimaryKey val id: String,
+    val fixtureId: String,
+    val competition: String,
+    val homeTeamId: String,
+    val homeTeamName: String,
+    val homeTeamShortName: String,
+    val homeTeamLogoUrl: String,
+    val homeTeamLeaguePosition: Int,
+    val homeTeamFormCsv: String,
+    val awayTeamId: String,
+    val awayTeamName: String,
+    val awayTeamShortName: String,
+    val awayTeamLogoUrl: String,
+    val awayTeamLeaguePosition: Int,
+    val awayTeamFormCsv: String,
+    val kickoffTime: String,
+    val dateString: String,
+    val fixtureStatus: String,
+    val scoreHome: Int?,
+    val scoreAway: Int?,
+    val venue: String,
+    val xGHome: Double,
+    val xGAway: Double,
+    val isLiveData: Boolean,
+    val providerSource: String,
+    val marketName: String,
+    val selection: String,
+    val probability: Double,
+    val oddsDecimal: Double,
+    val modelName: String,
+    val confidence: String,
+    val predictionStatus: String,
+    val settledResult: String?,
+    val selectedAt: String
+)
