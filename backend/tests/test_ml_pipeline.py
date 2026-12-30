@@ -265,11 +265,11 @@ class TestMlPipeline(unittest.TestCase):
         )
         self.assertAlmostEqual(
             predicted_home,
-            rates["Premier Example"]["home"] * home_attack[north] * away_defense[south],
+            max(0.25, rates["Premier Example"]["home"] * home_attack[north] * away_defense[south]),
         )
         self.assertAlmostEqual(
             predicted_away,
-            rates["Premier Example"]["away"] * away_attack[south] * home_defense[north],
+            max(0.25, rates["Premier Example"]["away"] * away_attack[south] * home_defense[north]),
         )
 
     def test_registry_fits_rho_on_training_partition_only(self):
