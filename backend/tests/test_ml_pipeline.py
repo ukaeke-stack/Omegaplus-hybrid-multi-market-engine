@@ -203,6 +203,42 @@ class TestMlPipeline(unittest.TestCase):
             self.assertTrue(all(0.35 <= value <= 2.5 for value in strengths.values()))
         self.assertNotEqual(home_attack[north], away_attack[north])
 
+        _, aggregate_attack, aggregate_defense, avg_home, avg_away = fit_elo_and_poisson(samples)
+        artifact = ModelArtifact(
+            version_id="venue-strength-test",
+            model_name="Venue-Strength-Test",
+            family="Poisson-DixonColes",
+            trained_at_epoch=base + 40 * 86_400,
+            train_size=len(samples),
+            val_size=0,
+            test_size=0,
+            home_advantage_elo=65.0,
+            rho_dixon_coles=-0.11,
+            league_avg_home_goals=avg_home,
+            league_avg_away_goals=avg_away,
+            league_goal_rates=rates,
+            team_attack=aggregate_attack,
+            team_defense=aggregate_defense,
+            team_elo={},
+            test_metrics=EvaluationReport(0, 0.0, 0.0, 0.0, 0.0),
+            status="Challenger",
+            team_home_attack=home_attack,
+            team_away_attack=away_attack,
+            team_home_defense=home_defense,
+            team_away_defense=away_defense,
+        )
+        predicted_home, predicted_away = predict_expected_goals(
+            artifact, "Premier Example", "North FC", "South FC"
+        )
+        self.assertAlmostEqual(
+            predicted_home,
+            rates["Premier Example"]["home"] * home_attack[north] * away_defense[south],
+        )
+        self.assertAlmostEqual(
+            predicted_away,
+            rates["Premier Example"]["away"] * away_attack[south] * home_defense[north],
+        )
+
     def test_registry_fits_rho_on_training_partition_only(self):
         with tempfile.TemporaryDirectory() as tmp:
             reg = ModelRegistry(registry_dir=tmp)
