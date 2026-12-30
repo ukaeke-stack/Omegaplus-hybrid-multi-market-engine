@@ -69,3 +69,10 @@ The champion/challenger registry fits Dixon-Coles rho only from the chronologica
 The 1X2 evaluation now scores home win, draw and away win as three mutually exclusive classes. Brier score is the three-class score normalized to a 0–1 range; log loss uses the probability assigned to the actual class; accuracy uses the highest-probability class; ECE is top-label calibration error. These metrics must not be interpreted as binary home-win-versus-not-home-win scores.
 
 The walk-forward report remains a separate expanding-window evaluation. A model is not production-validated merely because it trained or obtained a registry status; sample size, chronological evidence, out-of-sample metrics and promotion rules still apply. Challenger promotion compares the incumbent and challenger on the same current chronological holdout; stored scores from different dataset versions are not compared directly.
+
+
+## Champion promotion minimum evidence
+
+A fitted candidate is not automatically a production champion. Promotion requires all three expanding-window walk-forward folds to execute and at least 100 records in the final chronological holdout. If either gate is missing, the artifact remains a Challenger and the production prediction endpoint continues to use only an existing Champion (or returns its no-champion response).
+
+The current fitted production predictor is a Poisson goal-rate model with a Dixon-Coles low-score adjustment. Elo ratings are currently retained as metadata and are not used in the production probability calculation; the artifact family is therefore labelled `Poisson-DixonColes`, not Hybrid Elo. This is an explicit capability boundary, not a claim that the Elo predictor is complete.
