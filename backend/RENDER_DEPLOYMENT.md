@@ -58,3 +58,5 @@ reports `training_status=statistical_component_not_trained` and
 Do not describe this endpoint as an autonomous fixture prediction workflow or
 use its output as evidence of model accuracy until a verified input pipeline,
 Android integration, and chronological evaluation are implemented and tested.
+
+The production `POST /api/v1/predictions/generate` route is stricter: it rejects caller-supplied expected-goal overrides and returns HTTP 424 when no trained champion is promoted. This prevents caller-provided rates or an untrained baseline from being persisted as a production prediction.
