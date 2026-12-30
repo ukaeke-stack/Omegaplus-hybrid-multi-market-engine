@@ -59,6 +59,39 @@ class TestMlPipeline(unittest.TestCase):
         self.assertEqual(len(test), 15)
         self.assertFalse(has_temporal_leakage(train, val, test))
 
+    def test_simultaneous_kickoffs_never_cross_chronological_partitions(self):
+        samples = []
+        for day in range(30):
+            for slot in range(2):
+                samples.append(
+                    MatchSample(
+                        match_id=f"same-time-{day}-{slot}",
+                        kickoff_epoch=1_700_000_000 + day * 86_400,
+                        home_team=f"Home-{slot}",
+                        away_team=f"Away-{slot}",
+                        home_goals=1,
+                        away_goals=0,
+                        league="SameKickoffLeague",
+                    )
+                )
+        train, val, test = split_chronologically(samples)
+        self.assertFalse(has_temporal_leakage(train, val, test))
+        for partition in (train, val, test):
+            self.assertEqual(len(partition) % 2, 0)
+        train_epochs = {m.kickoff_epoch for m in train}
+        val_epochs = {m.kickoff_epoch for m in val}
+        test_epochs = {m.kickoff_epoch for m in test}
+        self.assertFalse(train_epochs & val_epochs)
+        self.assertFalse(val_epochs & test_epochs)
+        self.assertFalse(train_epochs & test_epochs)
+
+    def test_temporal_leakage_rejects_equal_kickoff_boundary(self):
+        samples = _synthetic_matches(3)
+        train = [samples[0]]
+        val = [samples[0], samples[1]]
+        test = [samples[2]]
+        self.assertTrue(has_temporal_leakage(train, val, test))
+
     def test_predict_probabilities_sum_to_one(self):
         ph, pd, pa = predict_1x2_probs(1.6, 1.1)
         self.assertAlmostEqual(ph + pd + pa, 1.0, places=5)
