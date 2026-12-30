@@ -42,6 +42,7 @@ from .ml_pipeline import (
     compute_roi_pct,
     detect_optional_ml_engines,
     predict_1x2_probs,
+    predict_expected_goals,
     walk_forward_evaluate,
 )
 from .settlement import persist_predictions_append_only, run_settlement_pass
@@ -201,6 +202,7 @@ class TrainRequest(BaseModel):
 
 
 class PredictRequest(BaseModel):
+    competition: Optional[str] = None
     home_team: str
     away_team: str
 
@@ -723,8 +725,12 @@ def generate_predictions(req: GeneratePredictionsRequest):
             detail="No trained champion model is available. Prediction generation is blocked until a validated champion is promoted.",
         )
 
-    h_xg = max(0.25, champ.league_avg_home_goals * champ.team_attack.get(req.home_team, 1.0) * champ.team_defense.get(req.away_team, 1.0))
-    a_xg = max(0.25, champ.league_avg_away_goals * champ.team_attack.get(req.away_team, 1.0) * champ.team_defense.get(req.home_team, 1.0))
+    try:
+        h_xg, a_xg = predict_expected_goals(
+            champ, req.competition, req.home_team, req.away_team
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     model_id = champ.model_name
     model_ver = champ.version_id
     rho = champ.rho_dixon_coles
@@ -974,8 +980,17 @@ def predict_match(req: PredictRequest):
     champ = registry.get_champion()
     if champ is None:
         raise HTTPException(status_code=404, detail="No trained champion model available.")
-    h_xg = max(0.25, champ.league_avg_home_goals * champ.team_attack.get(req.home_team, 1.0) * champ.team_defense.get(req.away_team, 1.0))
-    a_xg = max(0.25, champ.league_avg_away_goals * champ.team_attack.get(req.away_team, 1.0) * champ.team_defense.get(req.home_team, 1.0))
+    if champ.league_goal_rates and not req.competition:
+        raise HTTPException(
+            status_code=422,
+            detail="Competition is required for competition-specific prediction.",
+        )
+    try:
+        h_xg, a_xg = predict_expected_goals(
+            champ, req.competition or "Unknown", req.home_team, req.away_team
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     p_home, p_draw, p_away = predict_1x2_probs(h_xg, a_xg, rho=champ.rho_dixon_coles)
     return {
         "model_version": champ.version_id,
@@ -1173,8 +1188,17 @@ async def _execute_admin_job(job_name: str) -> dict[str, Any]:
                 return {"job_id": jid, "job_name": job_name, "status": "SKIPPED", "summary": msg}
             persisted_total = 0
             for m in upcoming:
-                h_xg = max(0.25, champ.league_avg_home_goals * champ.team_attack.get(m["home_team"], 1.0) * champ.team_defense.get(m["away_team"], 1.0))
-                a_xg = max(0.25, champ.league_avg_away_goals * champ.team_attack.get(m["away_team"], 1.0) * champ.team_defense.get(m["home_team"], 1.0))
+                try:
+                    h_xg, a_xg = predict_expected_goals(
+                        champ, m["competition"], m["home_team"], m["away_team"]
+                    )
+                except ValueError as exc:
+                    logger.warning(
+                        "Skipping fixture %s: %s",
+                        m.get("id"),
+                        redact_log_text(str(exc)),
+                    )
+                    continue
                 preds, _ = generate_multi_market_predictions(
                     fixture_id=m["id"],
                     competition=m["competition"],
