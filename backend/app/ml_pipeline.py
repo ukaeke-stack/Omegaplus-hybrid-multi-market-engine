@@ -529,7 +529,13 @@ class ModelRegistry:
         draft.test_metrics = evaluate_artifact(draft, test)
 
         champion = self.get_champion()
-        promoted = should_promote(champion.test_metrics if champion else None, draft.test_metrics)
+        # Compare challenger and incumbent on the exact same current holdout.
+        # Comparing stored test scores from different dataset versions/time
+        # windows is not an apples-to-apples model-selection test.
+        champion_holdout_metrics = (
+            evaluate_artifact(champion, test) if champion is not None else None
+        )
+        promoted = should_promote(champion_holdout_metrics, draft.test_metrics)
         draft.status = "Champion" if promoted else "Challenger"
 
         (self.registry_dir / f"{version_id}.json").write_text(
