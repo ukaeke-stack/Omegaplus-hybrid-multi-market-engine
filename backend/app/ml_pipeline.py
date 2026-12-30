@@ -53,7 +53,9 @@ class ModelArtifact:
     rho_dixon_coles: float
     league_avg_home_goals: float
     league_avg_away_goals: float
-    team_attack: Dict[str, float]
+    # Competition-specific goal environment, fitted only on the training split.
+    league_goal_rates: Dict[str, Dict[str, float]] = field(default_factory=dict)
+    team_attack: Dict[str, float] = field(default_factory=dict)
     team_defense: Dict[str, float]
     team_elo: Dict[str, float]
     test_metrics: EvaluationReport
@@ -112,10 +114,65 @@ def build_model_catalog_status(trained_families: Optional[set[str]] = None) -> L
     return rows
 
 
-def fit_dixon_coles_rho(train: List[MatchSample], attack: Dict[str, float], defense: Dict[str, float], avg_h: float, avg_a: float) -> float:
+def _team_key(league: str, team: str) -> str:
+    return f"{league.strip().casefold()}::{team.strip().casefold()}"
+
+
+def fit_league_goal_baselines(train: List[MatchSample]) -> Dict[str, Dict[str, float]]:
+    """Fit home/away scoring environments separately for each competition."""
+    grouped: Dict[str, Dict[str, List[int]]] = {}
+    for match in train:
+        key = match.league.strip()
+        if not key or key.casefold() == "unknown":
+            continue
+        bucket = grouped.setdefault(key, {"home": [], "away": []})
+        bucket["home"].append(match.home_goals)
+        bucket["away"].append(match.away_goals)
+    return {
+        league: {
+            "home": round(max(sum(values["home"]) / len(values["home"]), 0.5), 4),
+            "away": round(max(sum(values["away"]) / len(values["away"]), 0.5), 4),
+            "matches": len(values["home"]),
+        }
+        for league, values in grouped.items()
+        if values["home"] and values["away"]
+    }
+
+
+def _rates_for_match(
+    match: MatchSample,
+    attack: Dict[str, float],
+    defense: Dict[str, float],
+    league_goal_rates: Dict[str, Dict[str, float]],
+    fallback_home: float,
+    fallback_away: float,
+) -> Tuple[float, float]:
+    league_key = match.league.strip().casefold()
+    baseline = next(
+        (rates for name, rates in league_goal_rates.items() if name.casefold() == league_key),
+        None,
+    )
+    if baseline is None:
+        raise ValueError(f"No training baseline exists for competition: {match.league}")
+    home_key = _team_key(match.league, match.home_team)
+    away_key = _team_key(match.league, match.away_team)
+    home_xg = max(0.25, baseline["home"] * attack.get(home_key, 1.0) * defense.get(away_key, 1.0))
+    away_xg = max(0.25, baseline["away"] * attack.get(away_key, 1.0) * defense.get(home_key, 1.0))
+    return home_xg, away_xg
+
+
+def fit_dixon_coles_rho(
+    train: List[MatchSample],
+    attack: Dict[str, float],
+    defense: Dict[str, float],
+    avg_h: float,
+    avg_a: float,
+    league_goal_rates: Optional[Dict[str, Dict[str, float]]] = None,
+) -> float:
     """Grid-search rho using three-class 1X2 log loss on the training split."""
     if len(train) < 10:
         return -0.11
+    league_goal_rates = league_goal_rates or fit_league_goal_baselines(train)
     best_rho = -0.11
     best_ll = float("inf")
     for step in range(-20, 6):
@@ -123,8 +180,7 @@ def fit_dixon_coles_rho(train: List[MatchSample], attack: Dict[str, float], defe
         probability_rows: List[Tuple[float, float, float]] = []
         outcomes: List[int] = []
         for m in train:
-            hx = max(0.25, avg_h * attack.get(m.home_team, 1.0) * defense.get(m.away_team, 1.0))
-            ax = max(0.25, avg_a * attack.get(m.away_team, 1.0) * defense.get(m.home_team, 1.0))
+            hx, ax = _rates_for_match(m, attack, defense, league_goal_rates, avg_h, avg_a)
             probability_rows.append(predict_1x2_probs(hx, ax, rho=rho))
             outcomes.append(0 if m.home_goals > m.away_goals else (1 if m.home_goals == m.away_goals else 2))
         ll = evaluate_multiclass_probabilities(probability_rows, outcomes).log_loss
@@ -150,7 +206,8 @@ def walk_forward_evaluate(samples: List[MatchSample], folds: int = 3) -> dict:
         if not tr or not te:
             continue
         elo, att, dfn, avg_h, avg_a = fit_elo_and_poisson(tr)
-        rho = fit_dixon_coles_rho(tr, att, dfn, avg_h, avg_a)
+        league_rates = fit_league_goal_baselines(tr)
+        rho = fit_dixon_coles_rho(tr, att, dfn, avg_h, avg_a, league_rates)
         art = ModelArtifact(
             version_id=f"wf-{k}",
             model_name="WalkForward-DC",
@@ -163,6 +220,7 @@ def walk_forward_evaluate(samples: List[MatchSample], folds: int = 3) -> dict:
             rho_dixon_coles=rho,
             league_avg_home_goals=avg_h,
             league_avg_away_goals=avg_a,
+            league_goal_rates=league_rates,
             team_attack=att,
             team_defense=dfn,
             team_elo=elo,
@@ -316,16 +374,41 @@ def fit_elo_and_poisson(
         elo[m.home_team] = round(rh + delta, 2)
         elo[m.away_team] = round(ra - delta, 2)
 
-    league_mean = (avg_home + avg_away) / 2.0
-    # Empirical Bayes shrinkage toward league mean prevents small-sample overfitting
+    # Team form is normalized inside its own competition. A club appearing in
+    # multiple competitions must not inherit strength from a different league.
+    league_means = {
+        league: (rates["home"] + rates["away"]) / 2.0
+        for league, rates in fit_league_goal_baselines(train).items()
+    }
     prior_weight = 5.0
+    attack_values: Dict[str, List[float]] = {}
+    defense_values: Dict[str, List[float]] = {}
+    for match in train:
+        key_home = _team_key(match.league, match.home_team)
+        key_away = _team_key(match.league, match.away_team)
+        attack_values.setdefault(key_home, []).append(match.home_goals)
+        defense_values.setdefault(key_home, []).append(match.away_goals)
+        attack_values.setdefault(key_away, []).append(match.away_goals)
+        defense_values.setdefault(key_away, []).append(match.home_goals)
     attack = {
-        team: round(((sum(vals) + prior_weight * league_mean) / (len(vals) + prior_weight)) / league_mean, 4)
-        for team, vals in scored.items()
+        key: round(
+            ((sum(values) + prior_weight * league_means[key.split("::", 1)[0]]) /
+             (len(values) + prior_weight)) /
+            league_means[key.split("::", 1)[0]],
+            4,
+        )
+        for key, values in attack_values.items()
+        if key.split("::", 1)[0] in league_means
     }
     defense = {
-        team: round(((sum(vals) + prior_weight * league_mean) / (len(vals) + prior_weight)) / league_mean, 4)
-        for team, vals in conceded.items()
+        key: round(
+            ((sum(values) + prior_weight * league_means[key.split("::", 1)[0]]) /
+             (len(values) + prior_weight)) /
+            league_means[key.split("::", 1)[0]],
+            4,
+        )
+        for key, values in defense_values.items()
+        if key.split("::", 1)[0] in league_means
     }
     return elo, attack, defense, round(avg_home, 4), round(avg_away, 4)
 
@@ -388,12 +471,21 @@ def evaluate_artifact(artifact: ModelArtifact, samples: List[MatchSample]) -> Ev
     probability_rows: List[Tuple[float, float, float]] = []
     outcomes: List[int] = []
     for m in samples:
-        h_att = artifact.team_attack.get(m.home_team, 1.0)
-        h_def = artifact.team_defense.get(m.home_team, 1.0)
-        a_att = artifact.team_attack.get(m.away_team, 1.0)
-        a_def = artifact.team_defense.get(m.away_team, 1.0)
-        h_xg = max(0.25, artifact.league_avg_home_goals * h_att * a_def)
-        a_xg = max(0.25, artifact.league_avg_away_goals * a_att * h_def)
+        if artifact.league_goal_rates:
+            h_xg, a_xg = _rates_for_match(
+                m, artifact.team_attack, artifact.team_defense,
+                artifact.league_goal_rates,
+                artifact.league_avg_home_goals, artifact.league_avg_away_goals,
+            )
+        else:
+            # Backward compatibility for registry artifacts created before
+            # competition-specific baselines were introduced.
+            h_att = artifact.team_attack.get(m.home_team, 1.0)
+            h_def = artifact.team_defense.get(m.home_team, 1.0)
+            a_att = artifact.team_attack.get(m.away_team, 1.0)
+            a_def = artifact.team_defense.get(m.away_team, 1.0)
+            h_xg = max(0.25, artifact.league_avg_home_goals * h_att * a_def)
+            a_xg = max(0.25, artifact.league_avg_away_goals * a_att * h_def)
         probabilities = predict_1x2_probs(h_xg, a_xg, rho=artifact.rho_dixon_coles)
         outcome = 0 if m.home_goals > m.away_goals else (1 if m.home_goals == m.away_goals else 2)
         probability_rows.append(probabilities)
@@ -506,7 +598,7 @@ class ModelRegistry:
         # chronological training partition only, never from validation/test
         # outcomes. Recompute it here instead of trusting a caller-provided
         # value that may have been fitted on the full dataset.
-        rho = fit_dixon_coles_rho(train, att, dfn, avg_h, avg_a)
+        rho = fit_dixon_coles_rho(train, att, dfn, avg_h, avg_a, league_rates)
         version_id = f"m-{int(time.time() * 1000)}"
         draft = ModelArtifact(
             version_id=version_id,
@@ -520,6 +612,7 @@ class ModelRegistry:
             rho_dixon_coles=rho,
             league_avg_home_goals=avg_h,
             league_avg_away_goals=avg_a,
+            league_goal_rates=league_rates,
             team_attack=att,
             team_defense=dfn,
             team_elo=elo,
