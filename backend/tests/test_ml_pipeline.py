@@ -1,0 +1,77 @@
+import tempfile
+import unittest
+
+from app.ml_pipeline import (
+    MatchSample,
+    ModelRegistry,
+    compute_brier,
+    compute_ece,
+    compute_log_loss,
+    has_temporal_leakage,
+    predict_1x2_probs,
+    split_chronologically,
+)
+
+
+def _synthetic_matches(n: int = 120):
+    teams = ["TeamA", "TeamB", "TeamC", "TeamD", "TeamE", "TeamF"]
+    samples = []
+    base = 1_700_000_000
+    for i in range(n):
+        h = teams[i % len(teams)]
+        a = teams[(i + 1) % len(teams)]
+        hg = 2 if i % 3 == 0 else (1 if i % 2 == 0 else 0)
+        ag = 1 if i % 4 == 0 else 0
+        samples.append(
+            MatchSample(
+                match_id=f"m-{i}",
+                kickoff_epoch=base + i * 86_400,
+                home_team=h,
+                away_team=a,
+                home_goals=hg,
+                away_goals=ag,
+                league="TestLeague",
+            )
+        )
+    return samples
+
+
+class TestMlPipeline(unittest.TestCase):
+    def test_chronological_split_has_no_leakage(self):
+        samples = list(reversed(_synthetic_matches(100)))
+        train, val, test = split_chronologically(samples)
+        self.assertEqual(len(train), 70)
+        self.assertEqual(len(val), 15)
+        self.assertEqual(len(test), 15)
+        self.assertFalse(has_temporal_leakage(train, val, test))
+
+    def test_predict_probabilities_sum_to_one(self):
+        ph, pd, pa = predict_1x2_probs(1.6, 1.1)
+        self.assertAlmostEqual(ph + pd + pa, 1.0, places=5)
+        self.assertGreater(ph, pa)
+
+    def test_metrics_ranges(self):
+        probs = [0.8, 0.2, 0.6, 0.4]
+        outcomes = [1, 0, 1, 0]
+        self.assertGreaterEqual(compute_brier(probs, outcomes), 0.0)
+        self.assertLessEqual(compute_brier(probs, outcomes), 1.0)
+        self.assertGreater(compute_log_loss(probs, outcomes), 0.0)
+        self.assertGreaterEqual(compute_ece(probs, outcomes), 0.0)
+
+    def test_registry_train_and_rollback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            reg = ModelRegistry(registry_dir=tmp)
+            first = reg.train_and_register(_synthetic_matches(100), model_name="Model-v1")
+            self.assertEqual(first.status, "Champion")
+            second = reg.train_and_register(_synthetic_matches(120), model_name="Model-v2")
+            self.assertIn(second.status, {"Champion", "Challenger"})
+            self.assertTrue(reg.rollback_to(first.version_id))
+            champ = reg.get_champion()
+            self.assertIsNotNone(champ)
+            self.assertEqual(champ.version_id, first.version_id)
+            self.assertGreaterEqual(len(reg.list_jobs()), 2)
+            self.assertGreaterEqual(len(reg.list_audit()), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

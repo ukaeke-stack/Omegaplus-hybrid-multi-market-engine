@@ -2,10 +2,18 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-val Purple80 = Color(0xFFD0BCFF)
-val PurpleGrey80 = Color(0xFFCCC2DC)
-val Pink80 = Color(0xFFEFB8C8)
+// OMEGAPLUS Premium Palette
+val DeepNavy = Color(0xFF08142E)
+val DarkGraphite = Color(0xFF0F172A)
+val SurfaceCard = Color(0xFF1E293B)
+val SurfaceVariant = Color(0xFF243248)
 
-val Purple40 = Color(0xFF6650a4)
-val PurpleGrey40 = Color(0xFF625b71)
-val Pink40 = Color(0xFF7D5260)
+val ElectricBlue = Color(0xFF0084FF)
+val ElectricBlueLight = Color(0xFF38A3FF)
+val MetallicGold = Color(0xFFE5C158)
+val MetallicGoldDark = Color(0xFFC49A2C)
+
+val AccentCyan = Color(0xFF00D2FF)
+val TextWhite = Color(0xFFF8FAFC)
+val TextMuted = Color(0xFF94A3B8)
+val BorderSubtle = Color(0xFF334155)

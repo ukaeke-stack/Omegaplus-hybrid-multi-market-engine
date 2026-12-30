@@ -1,0 +1,408 @@
+"""
+End-to-end integration tests for the complete OMEGAPLUS HYBRID backend pipeline:
+DB migrations -> Truth Engine (5-stage separation & dedup) -> Multi-market gating ->
+Append-only Prediction Vault -> Settlement & ROI -> 9-Family ML catalog & training ->
+Walk-forward evaluation -> Execution locks -> Admin overview -> Backup -> Redaction.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from cryptography.fernet import Fernet
+from fastapi.testclient import TestClient
+
+import app.main as main_mod
+from app.credentials import BackendCredentialVault, FernetCipherAdapter
+from app.db import OmegaDatabase
+from app.logging_utils import redact_log_text
+from app.markets import AuxiliaryStatsInput, generate_multi_market_predictions, monte_carlo_1x2
+from app.ml_pipeline import ModelRegistry
+from app.settlement import evaluate_selection
+
+
+class TestEndToEndPipeline(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp_dir = Path(self.tmp.name)
+        self.fernet_key = Fernet.generate_key().decode("utf-8")
+        self.admin_token = "omega_e2e_admin_token_strong_987654"
+        self.env_patcher = patch.dict(
+            os.environ,
+            {
+                "OMEGA_BACKEND_TOKEN": self.admin_token,
+                "CREDENTIAL_ENC_KEY": self.fernet_key,
+                "OMEGA_ALLOW_INSECURE_LOCAL": "false",
+                "OMEGA_REGISTRY_DIR": str(self.tmp_dir),
+                "DATABASE_URL": "",
+            },
+            clear=False,
+        )
+        self.env_patcher.start()
+
+        self.old_vault = main_mod.vault
+        self.old_registry = main_mod.registry
+        self.old_db = main_mod.db
+
+        main_mod.vault = BackendCredentialVault(
+            store_path=self.tmp_dir / "vault.json",
+            cipher=FernetCipherAdapter(self.fernet_key),
+        )
+        main_mod.registry = ModelRegistry(registry_dir=str(self.tmp_dir))
+        main_mod.db = OmegaDatabase(database_url="", sqlite_path=self.tmp_dir / "omega_test.db")
+        assert main_mod.db.run_migrations()
+
+        self.client = TestClient(main_mod.app)
+        self.headers = {
+            "Authorization": f"Bearer {self.admin_token}",
+            "X-Forwarded-Proto": "https",
+        }
+
+    def tearDown(self):
+        main_mod.vault = self.old_vault
+        main_mod.registry = self.old_registry
+        main_mod.db = self.old_db
+        self.env_patcher.stop()
+        self.tmp.cleanup()
+
+    def test_ready_probe_reports_sqlite_local_and_migrations(self):
+        resp = self.client.get("/ready")
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertEqual(body["status"], "ready")
+        self.assertEqual(body["database"]["engine"], "sqlite_local")
+        self.assertFalse(body["database"]["postgres_connected"])
+        self.assertIn("001_initial_schema", body["database"]["migrations"])
+
+    def test_full_lifecycle_ingest_predict_settle_train_and_admin_overview(self):
+        # 1. Ingest 80 synthetic historical matches (only inside temp test DB!)
+        #    so the 15% chronological holdout (12 matches) meets min_samples=10
+        #    for Champion promotion, plus 1 date-only match (must NOT become
+        #    TRAINING_ELIGIBLE), plus 1 duplicate by fingerprint, plus 1 invalid
+        #    negative-goal row.
+        matches = []
+        teams = ["Arsenal", "Chelsea", "Liverpool", "ManCity", "Spurs", "Villa"]
+        for i in range(80):
+            day = (i % 28) + 1
+            month = 1 + (i // 28)
+            h = teams[i % len(teams)]
+            a = teams[(i + 1) % len(teams)]
+            matches.append(
+                {
+                    "provider": "API-Football v3",
+                    "provider_match_id": f"fx-hist-{i}",
+                    "competition": "Premier League",
+                    "season": "2025",
+                    "home_team": h,
+                    "away_team": a,
+                    "match_status": "FT",
+                    "kickoff_timestamp": f"2025-{month:02d}-{day:02d}T15:00:00Z",
+                    "ft_home": 2 if i % 2 == 0 else 1,
+                    "ft_away": 1 if i % 3 == 0 else 0,
+                    "ht_home": 1 if i % 2 == 0 else 0,
+                    "ht_away": 0,
+                    "source_observation_timestamp": f"2025-{month:02d}-{day:02d}T17:00:00Z",
+                }
+            )
+        # Date-only (no kickoff time) -> STATISTICALLY_USABLE, NEVER TRAINING_ELIGIBLE
+        matches.append(
+            {
+                "provider": "Football-Data.co.uk",
+                "provider_match_id": "fd-date-only-1",
+                "competition": "Premier League",
+                "season": "2025",
+                "home_team": "Arsenal",
+                "away_team": "Everton",
+                "match_status": "FT",
+                "match_date": "2025-03-10",
+                "ft_home": 2,
+                "ft_away": 0,
+            }
+        )
+        # Cross-provider fingerprint duplicate of fx-hist-0
+        matches.append(
+            {
+                "provider": "SecondProvider",
+                "provider_match_id": "sp-dup-0",
+                "competition": "Premier League",
+                "season": "2025",
+                "home_team": "Arsenal FC",
+                "away_team": "Chelsea FC",
+                "match_status": "FT",
+                "kickoff_timestamp": "2025-01-01T15:00:00Z",
+                "ft_home": 2,
+                "ft_away": 1,
+                "source_observation_timestamp": "2025-01-01T17:00:00Z",
+            }
+        )
+        # Invalid negative score -> REJECTED
+        matches.append(
+            {
+                "provider": "BadProvider",
+                "provider_match_id": "bad-1",
+                "competition": "Premier League",
+                "season": "2025",
+                "home_team": "Arsenal",
+                "away_team": "Chelsea",
+                "match_status": "FT",
+                "kickoff_timestamp": "2025-04-01T15:00:00Z",
+                "ft_home": -1,
+                "ft_away": 0,
+            }
+        )
+        # Upcoming match to predict and then reconcile & settle
+        matches.append(
+            {
+                "provider": "API-Football v3",
+                "provider_match_id": "fx-upcoming-1",
+                "competition": "Premier League",
+                "season": "2026",
+                "home_team": "Arsenal",
+                "away_team": "Chelsea",
+                "match_status": "NS",
+                "kickoff_timestamp": "2026-05-01T15:00:00Z",
+                "source_observation_timestamp": "2026-04-28T10:00:00Z",
+            }
+        )
+
+        ing = self.client.post(
+            "/api/v1/datasets/ingest",
+            headers=self.headers,
+            json={"source_name": "TruthTest", "source_version": "1.0", "matches": matches},
+        )
+        self.assertEqual(ing.status_code, 200)
+        rep = ing.json()["truth_engine_report"]
+        self.assertEqual(rep["training_eligible"], 80)
+        self.assertEqual(rep["statistically_usable"], 1)
+        self.assertEqual(rep["imported_only"], 1)
+        self.assertEqual(rep["duplicates_skipped"], 1)
+        self.assertEqual(rep["rejected"], 1)
+
+        # 2. Check honest 9-family catalog before training
+        cat_before = self.client.get("/api/v1/models/catalog", headers=self.headers).json()["catalog"]
+        self.assertEqual(len(cat_before), 9)
+        xgb = next(m for m in cat_before if m["name"] == "XGBoost")
+        self.assertFalse(xgb["trained"])
+
+        # 3. Train directly from DB TRAINING_ELIGIBLE rows (no samples passed in payload!)
+        train_resp = self.client.post(
+            "/api/v1/models/train",
+            headers=self.headers,
+            json={"model_name": "Omega-E2E-DC"},
+        )
+        self.assertEqual(train_resp.status_code, 200)
+        tbody = train_resp.json()
+        self.assertEqual(tbody["status"], "Champion")
+        self.assertGreaterEqual(tbody["walk_forward"]["folds_executed"], 2)
+        self.assertTrue(0.0 <= tbody["brier_score"] <= 1.0)
+
+        # 4. Generate multi-market predictions for upcoming match (strict aux gating)
+        pred_resp = self.client.post(
+            "/api/v1/predictions/generate",
+            headers=self.headers,
+            json={
+                "fixture_id": "cm-API-Football v3-fx-upcoming-1",
+                "competition": "Premier League",
+                "home_team": "Arsenal",
+                "away_team": "Chelsea",
+                "kickoff_timestamp": "2026-05-01T15:00:00Z",
+                "odds_home": 1.90,
+                "odds_draw": 3.40,
+                "odds_away": 4.20,
+                "sample_count": 80,
+                "persist": True,
+                "include_monte_carlo": True,
+            },
+        )
+        self.assertEqual(pred_resp.status_code, 200)
+        pbody = pred_resp.json()
+        self.assertGreater(pbody["persisted_count"], 15)
+        self.assertEqual(len(pbody["skipped_markets"]), 5)  # 1H, Corners, Cards, Shots, SoT strictly blocked!
+        self.assertIsNotNone(pbody["monte_carlo_summary"])
+        markets_generated = {p["market"] for p in pbody["predictions"]}
+        self.assertNotIn("Corners O/U", markets_generated)
+        self.assertNotIn("Cards O/U", markets_generated)
+        self.assertNotIn("Shots O/U", markets_generated)
+
+        # Snapshot original Home Win probability to verify append-only preservation after settlement
+        orig_preds = self.client.get("/api/v1/predictions", headers=self.headers).json()["predictions"]
+        orig_home = next(p for p in orig_preds if p["market"] == "1X2" and p["selection"] == "Home Win")
+        orig_prob = orig_home["probability"]
+
+        # Re-running generate with persist=True must be idempotent (0 new duplicates)
+        pred_dup = self.client.post(
+            "/api/v1/predictions/generate",
+            headers=self.headers,
+            json={
+                "fixture_id": "cm-API-Football v3-fx-upcoming-1",
+                "competition": "Premier League",
+                "home_team": "Arsenal",
+                "away_team": "Chelsea",
+                "sample_count": 80,
+                "persist": True,
+            },
+        ).json()
+        self.assertEqual(pred_dup["persisted_count"], 0)
+
+        # 5. Reconcile match result (Arsenal 2 - 1 Chelsea)
+        self.client.post(
+            "/api/v1/datasets/ingest",
+            headers=self.headers,
+            json={
+                "source_name": "TruthTest",
+                "matches": [
+                    {
+                        "provider": "API-Football v3",
+                        "provider_match_id": "fx-upcoming-1",
+                        "competition": "Premier League",
+                        "season": "2026",
+                        "home_team": "Arsenal",
+                        "away_team": "Chelsea",
+                        "match_status": "FT",
+                        "kickoff_timestamp": "2026-05-01T15:00:00Z",
+                        "ft_home": 2,
+                        "ft_away": 1,
+                        "source_observation_timestamp": "2026-05-01T17:00:00Z",
+                        "result_availability_timestamp": "2026-05-01T17:02:00Z",
+                    }
+                ],
+            },
+        )
+
+        # 6. Automatic settlement pass & idempotency check
+        s1 = self.client.post("/api/v1/settlements/run", headers=self.headers).json()
+        self.assertGreater(s1["settled_count"], 15)
+        self.assertGreater(s1["won_count"], 0)
+
+        s2 = self.client.post("/api/v1/settlements/run", headers=self.headers).json()
+        self.assertEqual(s2["settled_count"], 0)  # idempotent!
+
+        # Verify original prediction probability was NOT overwritten
+        after_preds = self.client.get("/api/v1/predictions?settlement_status=WON", headers=self.headers).json()["predictions"]
+        after_home = next(p for p in after_preds if p["market"] == "1X2" and p["selection"] == "Home Win")
+        self.assertEqual(after_home["probability"], orig_prob)
+        self.assertEqual(after_home["payout_roi_unit"], 0.9)
+
+        # 7. Admin overview reports real counts & ROI
+        ov = self.client.get("/api/v1/admin/overview", headers=self.headers).json()
+        self.assertEqual(ov["counts"]["raw_imported_records"], 84)
+        self.assertEqual(ov["counts"]["validated_canonical_records"], 82)
+        self.assertEqual(ov["counts"]["chronologically_eligible_training_records"], 81)
+        self.assertIsNotNone(ov["roi_pct"])
+        self.assertEqual(ov["last_training"]["status"], "Champion")
+
+        # 8. Backup snapshot contains no secrets
+        snap = self.client.get("/api/v1/admin/backup/snapshot", headers=self.headers).json()
+        self.assertNotIn(self.admin_token, json.dumps(snap))
+        self.assertNotIn(self.fernet_key, json.dumps(snap))
+
+        # 9. Admin jobs (validate & provider_health)
+        jval = self.client.post("/api/v1/admin/jobs/validate", headers=self.headers).json()
+        self.assertEqual(jval["status"], "COMPLETED")
+        jprov = self.client.post("/api/v1/admin/jobs/provider_health", headers=self.headers).json()
+        self.assertEqual(jprov["status"], "SKIPPED")
+
+    def test_multi_market_aux_unlock_and_settlement_rules(self):
+        preds, skipped = generate_multi_market_predictions(
+            fixture_id="fx-aux",
+            competition="EPL",
+            home_team="Home",
+            away_team="Away",
+            kickoff_timestamp="2026-06-01T15:00:00Z",
+            home_xg=1.8,
+            away_xg=1.1,
+            model_id="m",
+            model_version="v1",
+            data_provenance="test",
+            sample_count=25,
+            aux=AuxiliaryStatsInput(
+                ht_home_xg=0.8, ht_away_xg=0.5, ht_sample_count=10,
+                corners_home_avg=5.5, corners_away_avg=4.2, corners_sample_count=10,
+                cards_home_avg=2.1, cards_away_avg=2.3, cards_sample_count=10,
+                shots_home_avg=13.0, shots_away_avg=10.5, shots_sample_count=10,
+                sot_home_avg=4.5, sot_away_avg=3.5, sot_sample_count=10,
+            ),
+        )
+        self.assertEqual(len(skipped), 0)
+        mc = monte_carlo_1x2(1.8, 1.1)
+        self.assertAlmostEqual(mc["home_win"] + mc["draw"] + mc["away_win"], 1.0, places=2)
+
+        self.assertEqual(evaluate_selection("Draw No Bet", "Home DNB", 1, 1)[0], "PUSH")
+        self.assertEqual(evaluate_selection("First-Half Goals", "1H Over 0.5 Goals", 2, 1, ht_home=1, ht_away=0)[0], "WON")
+        self.assertEqual(evaluate_selection("Corners O/U", "Over 8.5 Corners", 0, 0, corners_total=10)[0], "WON")
+        self.assertEqual(evaluate_selection("Cards O/U", "Over 3.5 Cards", 0, 0, cards_total=2)[0], "LOST")
+        self.assertEqual(evaluate_selection("Asian Handicap", "Home -1.5", 3, 1)[0], "WON")
+
+    def test_execution_lock_prevents_concurrent_duplicate_jobs(self):
+        self.assertTrue(main_mod.db.acquire_lock("lock_settle", "worker-A", ttl_seconds=60))
+        self.assertFalse(main_mod.db.acquire_lock("lock_settle", "worker-B", ttl_seconds=60))
+        resp = self.client.post("/api/v1/admin/jobs/settle", headers=self.headers)
+        self.assertEqual(resp.status_code, 409)
+        main_mod.db.release_lock("lock_settle", "worker-A")
+        self.assertTrue(main_mod.db.acquire_lock("lock_settle", "worker-B", ttl_seconds=60))
+
+    def test_structured_log_redaction(self):
+        raw = "Authorization: Bearer super_secret_tok postgresql://omega:topsecretpw@db.internal:5432/app x-apisports-key=mysecretkey123"
+        redacted = redact_log_text(raw)
+        self.assertNotIn("super_secret_tok", redacted)
+        self.assertNotIn("topsecretpw", redacted)
+        self.assertNotIn("mysecretkey123", redacted)
+        self.assertIn("[REDACTED]", redacted)
+
+
+    def test_db_backed_credential_vault_survives_restart(self):
+        raw_secret = "af_live_secret_persistence_check_999"
+        cipher = FernetCipherAdapter(self.fernet_key)
+        vault1 = BackendCredentialVault(cipher=cipher, db=main_mod.db)
+        st1 = vault1.save_credential(raw_secret)
+        self.assertTrue(st1.configured)
+        # Verify raw secret is NEVER stored in plaintext in database
+        row = main_mod.db.get_provider_credential(BackendCredentialVault.PROVIDER_API_FOOTBALL)
+        self.assertIsNotNone(row)
+        self.assertNotIn(raw_secret, str(row))
+        # Simulate fresh Cloud Run container restart with new vault instance (no JSON file)
+        vault2 = BackendCredentialVault(store_path=self.tmp_dir / "nonexistent.json", cipher=cipher, db=main_mod.db)
+        self.assertTrue(vault2.get_status().configured)
+        self.assertEqual(vault2.get_decrypted_key(), raw_secret)
+        self.assertTrue(vault2.remove_credential())
+        self.assertFalse(vault2.get_status().configured)
+
+    def test_postgres_boolean_helpers(self):
+        pg = OmegaDatabase(database_url="postgresql://user:pass@localhost:5432/db")
+        self.assertIs(pg.bool_param(True), True)
+        self.assertIs(pg.bool_param(False), False)
+        self.assertEqual(pg.bool_literal(True), "TRUE")
+        self.assertEqual(pg.bool_literal(False), "FALSE")
+        self.assertEqual(main_mod.db.bool_param(True), 1)
+        self.assertEqual(main_mod.db.bool_param(False), 0)
+        self.assertEqual(main_mod.db.bool_literal(True), "1")
+        self.assertEqual(main_mod.db.bool_literal(False), "0")
+
+    def test_scheduler_tick_and_honest_skipped_jobs(self):
+        with patch.dict(os.environ, {"OMEGA_SCHEDULER_TOKEN": "sched_tok_secret_123"}):
+            sched_headers = {"Authorization": "Bearer sched_tok_secret_123", "X-Forwarded-Proto": "https"}
+            # Reject invalid token
+            bad = self.client.post("/api/v1/admin/scheduler/tick", headers={"Authorization": "Bearer wrong", "X-Forwarded-Proto": "https"})
+            self.assertEqual(bad.status_code, 403)
+            # Single job sync_fixtures without API key -> honest SKIPPED
+            sync_r = self.client.post("/api/v1/admin/scheduler/tick?job=sync_fixtures", headers=sched_headers)
+            self.assertEqual(sync_r.status_code, 200)
+            self.assertEqual(sync_r.json()["status"], "SKIPPED")
+            # Full cycle runs cleanly and skips unconfigured live steps
+            full_r = self.client.post("/api/v1/admin/scheduler/tick", headers=sched_headers)
+            self.assertEqual(full_r.status_code, 200)
+            results = full_r.json()["results"]
+            self.assertEqual(results["provider_health"]["status"], "SKIPPED")
+            self.assertEqual(results["sync_fixtures"]["status"], "SKIPPED")
+            self.assertEqual(results["generate_predictions"]["status"], "SKIPPED")
+            self.assertEqual(results["settle"]["status"], "COMPLETED")
+            self.assertEqual(results["evaluate_retrain"]["status"], "INSUFFICIENT_DATA")
+
+
+if __name__ == "__main__":
+    unittest.main()

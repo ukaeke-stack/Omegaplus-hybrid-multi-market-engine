@@ -51,6 +51,11 @@ fun FixturesScreen(
             shape = MaterialTheme.shapes.medium
         )
 
+        val dynamicCompetitions = (state.fixtures.map { it.competition } + OmegaRepository.competitions)
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sorted()
+
         // Competition Filter Chips
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -62,7 +67,7 @@ fun FixturesScreen(
                     label = { Text("All Leagues") }
                 )
             }
-            items(OmegaRepository.competitions) { comp ->
+            items(dynamicCompetitions) { comp ->
                 FilterChip(
                     selected = state.selectedCompetition == comp,
                     onClick = { onCompetitionSelected(comp) },

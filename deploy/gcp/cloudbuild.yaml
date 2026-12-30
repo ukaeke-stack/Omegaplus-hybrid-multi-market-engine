@@ -1,0 +1,55 @@
+# Google Cloud Build pipeline for OMEGAPLUS HYBRID Backend -> Artifact Registry -> Cloud Run
+# Usage (after owner approval & Secret Manager setup):
+#   gcloud builds submit --config=deploy/gcp/cloudbuild.yaml \
+#     --substitutions=_REGION=europe-west3,_SERVICE=omegaplus-backend,_REPO=omegaplus,_CLOUDSQL_INSTANCE=PROJECT:europe-west3:omegaplus-pg .
+
+substitutions:
+  _REGION: europe-west3
+  _SERVICE: omegaplus-backend
+  _REPO: omegaplus
+  _CLOUDSQL_INSTANCE: REPLACE_WITH_PROJECT_ID:europe-west3:omegaplus-pg
+  _SERVICE_ACCOUNT: omegaplus-runner@${PROJECT_ID}.iam.gserviceaccount.com
+
+steps:
+  - name: gcr.io/cloud-builders/docker
+    id: build-image
+    args:
+      - build
+      - -t
+      - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_SERVICE}:${SHORT_SHA}
+      - -t
+      - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_SERVICE}:latest
+      - ./backend
+
+  - name: gcr.io/cloud-builders/docker
+    id: push-image
+    args:
+      - push
+      - --all-tags
+      - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_SERVICE}
+
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    id: deploy-cloud-run
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - ${_SERVICE}
+      - --image=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_SERVICE}:${SHORT_SHA}
+      - --region=${_REGION}
+      - --platform=managed
+      - --service-account=${_SERVICE_ACCOUNT}
+      - --add-cloudsql-instances=${_CLOUDSQL_INSTANCE}
+      - --set-env-vars=OMEGA_ALLOW_INSECURE_LOCAL=false,OMEGA_SCHEDULER_ENABLED=false,OMEGA_LOG_FORMAT=json,OMEGA_REGISTRY_DIR=/tmp/omega_registry,CREDENTIAL_STORAGE_BACKEND=secret_manager,GCP_SECRET_MANAGER_PROJECT=${PROJECT_ID},API_FOOTBALL_SECRET_ID=omega-api-football-key
+      - --set-secrets=OMEGA_BACKEND_TOKEN=omega-backend-token:latest,OMEGA_SCHEDULER_TOKEN=omega-scheduler-token:latest,CREDENTIAL_ENC_KEY=omega-credential-enc-key:latest,DATABASE_URL=omega-database-url:latest
+      - --min-instances=0
+      - --max-instances=3
+      - --memory=512Mi
+      - --cpu=1
+      - --timeout=300
+      - --port=8000
+      - --allow-unauthenticated
+
+images:
+  - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_SERVICE}:${SHORT_SHA}
+  - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_SERVICE}:latest

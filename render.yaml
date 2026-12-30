@@ -1,0 +1,40 @@
+# Render Blueprint for OMEGAPLUS HYBRID Backend & PostgreSQL
+# Docs: https://render.com/docs/blueprint-spec
+# NOTE: Do NOT commit real secrets. Set CREDENTIAL_ENC_KEY in Render Dashboard
+# using: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+
+services:
+  - type: web
+    name: omegaplus-hybrid-backend
+    runtime: docker
+    dockerContext: ./backend
+    dockerfilePath: ./backend/Dockerfile
+    plan: free
+    region: frankfurt
+    healthCheckPath: /ready
+    autoDeploy: false
+    envVars:
+      - key: OMEGA_BACKEND_TOKEN
+        generateValue: true
+      - key: CREDENTIAL_ENC_KEY
+        sync: false
+      - key: DATABASE_URL
+        fromDatabase:
+          name: omegaplus-postgres
+          property: connectionString
+      - key: OMEGA_REGISTRY_DIR
+        value: /data/registry
+      - key: OMEGA_ALLOW_INSECURE_LOCAL
+        value: "false"
+      - key: OMEGA_SCHEDULER_ENABLED
+        value: "true"
+      - key: OMEGA_LOG_FORMAT
+        value: json
+
+databases:
+  - name: omegaplus-postgres
+    plan: free
+    region: frankfurt
+    databaseName: omegaplus
+    user: omegaplus_user
+    postgresMajorVersion: "16"

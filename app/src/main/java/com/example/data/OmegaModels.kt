@@ -22,7 +22,9 @@ data class Fixture(
     val venue: String,
     val predictions: List<MarketPrediction> = emptyList(),
     val xGHome: Double = 1.45,
-    val xGAway: Double = 1.12
+    val xGAway: Double = 1.12,
+    val isLiveData: Boolean = false,
+    val providerSource: String = "Reference Seed"
 )
 
 enum class FixtureStatus {

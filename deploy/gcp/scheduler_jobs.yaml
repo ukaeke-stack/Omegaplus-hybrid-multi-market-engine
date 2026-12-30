@@ -1,0 +1,59 @@
+# Google Cloud Scheduler definitions for OMEGAPLUS HYBRID
+# Invokes HTTPS endpoints on Cloud Run using OMEGA_SCHEDULER_TOKEN from Secret Manager.
+# OMEGA_SCHEDULER_ENABLED is set to "false" on Cloud Run so Cloud Scheduler drives
+# jobs reliably even when Cloud Run scales to zero (min-instances=0).
+
+jobs:
+  - name: omega-provider-health
+    schedule: "0 */6 * * *"
+    time_zone: "UTC"
+    method: POST
+    path: "/api/v1/admin/scheduler/tick?job=provider_health"
+    attempt_deadline: "60s"
+    max_retry_attempts: 2
+    description: "Check API-Football v3 status, subscription plan, and remaining daily quota."
+
+  - name: omega-sync-fixtures
+    schedule: "15 */6 * * *"
+    time_zone: "UTC"
+    method: POST
+    path: "/api/v1/admin/scheduler/tick?job=sync_fixtures"
+    attempt_deadline: "240s"
+    max_retry_attempts: 3
+    description: "Synchronize fixtures & scores for enabled competitions into Truth Engine."
+
+  - name: omega-generate-predictions
+    schedule: "30 */6 * * *"
+    time_zone: "UTC"
+    method: POST
+    path: "/api/v1/admin/scheduler/tick?job=generate_predictions"
+    attempt_deadline: "180s"
+    max_retry_attempts: 2
+    description: "Generate append-only multi-market predictions for upcoming canonical fixtures using Champion model."
+
+  - name: omega-settlement-pass
+    schedule: "45 */3 * * *"
+    time_zone: "UTC"
+    method: POST
+    path: "/api/v1/admin/scheduler/tick?job=settle"
+    attempt_deadline: "180s"
+    max_retry_attempts: 3
+    description: "Idempotently settle completed fixtures in predictions_vault without mutating original probabilities."
+
+  - name: omega-validate-truth-engine
+    schedule: "0 2 * * *"
+    time_zone: "UTC"
+    method: POST
+    path: "/api/v1/admin/scheduler/tick?job=validate"
+    attempt_deadline: "120s"
+    max_retry_attempts: 2
+    description: "Audit 5-stage Truth Engine counts and log daily integrity summary."
+
+  - name: omega-evaluate-retrain
+    schedule: "0 3 * * 0"
+    time_zone: "UTC"
+    method: POST
+    path: "/api/v1/admin/scheduler/tick?job=evaluate_retrain"
+    attempt_deadline: "300s"
+    max_retry_attempts: 1
+    description: "Weekly walk-forward evaluation & controlled Champion/Challenger retrain (>=30 eligible rows required)."

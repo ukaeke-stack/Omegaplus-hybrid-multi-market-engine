@@ -1,0 +1,278 @@
+package com.example.worker
+
+import android.content.Context
+import androidx.work.CoroutineWorker
+import androidx.work.WorkerParameters
+import com.example.data.room.AuditLogEntity
+import com.example.data.room.OmegaDatabase
+import com.example.data.room.ProviderStateEntity
+import com.example.intelligence.MatchResultInput
+import com.example.intelligence.SettlementEngine
+import com.example.network.ApiFootballClient
+import com.example.network.FootballDataCsvParser
+import com.example.security.SecureCredentialStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+class OmegaSyncWorker(
+    appContext: Context,
+    workerParams: WorkerParameters
+) : CoroutineWorker(appContext, workerParams) {
+
+    override suspend fun doWork(): Result {
+        val isSuccess = performSynchronization(applicationContext)
+        return if (isSuccess) Result.success() else Result.retry()
+    }
+
+    companion object {
+        const val WORK_NAME_FIXTURE_SYNC = "OmegaFixtureSyncPeriodicWork"
+        const val WORK_NAME_SETTLEMENT = "OmegaSettlementPeriodicWork"
+        const val WORK_NAME_MODEL_CHECK = "OmegaModelEligibilityPeriodicWork"
+        const val PROVIDER_API_FOOTBALL = "API-Football v3"
+
+        suspend fun performSynchronization(context: Context): Boolean = withContext(Dispatchers.IO) {
+            val database = OmegaDatabase.getDatabase(context)
+            val dao = database.omegaDao()
+            val credentialStore = SecureCredentialStore(context)
+            val nowMillis = System.currentTimeMillis()
+            val nowFormatted = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(nowMillis))
+
+            try {
+                val existingState = dao.getProviderState(PROVIDER_API_FOOTBALL)
+                if (existingState?.isPaused == true) {
+                    dao.insertAuditLog(
+                        AuditLogEntity(
+                            id = "sync-paused-$nowMillis",
+                            timestamp = nowFormatted,
+                            category = "WorkManager Sync",
+                            action = "API-Football sync skipped because provider is paused in Admin Console.",
+                            operator = "workmanager_scheduler",
+                            status = "Paused"
+                        )
+                    )
+                    return@withContext true
+                }
+
+                val proxyUrl = credentialStore.getBackendProxyUrl()
+                val proxyToken = credentialStore.getBackendAuthToken()
+                val hasProxy = !proxyUrl.isNullOrBlank() && proxyUrl.startsWith("https://", ignoreCase = true)
+
+                if (!hasProxy) {
+                    dao.upsertProviderState(
+                        ProviderStateEntity(
+                            providerName = PROVIDER_API_FOOTBALL,
+                            status = "Not Configured",
+                            lastSuccessTimestamp = existingState?.lastSuccessTimestamp.orEmpty(),
+                            lastError = "No authenticated HTTPS backend proxy configured.",
+                            requestCount = existingState?.requestCount ?: 0,
+                            rateLimitRemaining = null,
+                            rateLimitLimit = null,
+                            subscriptionPlan = existingState?.subscriptionPlan.orEmpty(),
+                            competitionsCount = dao.getCompetitionCount(),
+                            fixturesCount = dao.getLiveFixtureCount(),
+                            isPaused = false
+                        )
+                    )
+                    dao.insertAuditLog(
+                        AuditLogEntity(
+                            id = "sync-unconf-$nowMillis",
+                            timestamp = nowFormatted,
+                            category = "WorkManager Sync",
+                            action = "Background sync completed with no external calls (API-Football credentials not configured).",
+                            operator = "workmanager_scheduler",
+                            status = "Skipped"
+                        )
+                    )
+                    return@withContext true
+                }
+
+                val enabledCompetitions = dao.getEnabledCompetitionsOnce()
+                val client = ApiFootballClient()
+
+                var syncedFixtures = 0
+                var finishedFound = 0
+                var conflictsDetected = 0
+                var requestsMade = 0
+                var latestRemaining: Int? = existingState?.rateLimitRemaining
+                var latestLimit: Int? = existingState?.rateLimitLimit
+                val errors = mutableListOf<String>()
+
+                for (comp in enabledCompetitions) {
+                    var currentPage = 1
+                    var totalPages = 1
+                    val maxPages = 3
+
+                    while (currentPage <= totalPages && currentPage <= maxPages) {
+                        val result = client.fetchFixtures(
+                            apiKey = null,
+                            leagueId = comp.providerLeagueId,
+                            season = comp.season.ifBlank { "2025" },
+                            page = currentPage,
+                            proxyBaseUrl = proxyUrl,
+                            proxyBearerToken = proxyToken
+                        )
+                        requestsMade++
+                        if (result.rateLimitRemaining != null) latestRemaining = result.rateLimitRemaining
+                        if (result.rateLimitLimit != null) latestLimit = result.rateLimitLimit
+
+                        if (!result.isSuccess) {
+                            val redacted = SecureCredentialStore.redactSecrets(
+                                result.errorMessage ?: "error",
+                                proxyToken
+                            )
+                            errors.add("${comp.name}: $redacted")
+                            break
+                        }
+
+                        totalPages = result.totalPages
+                        for (fx in result.items) {
+                            val existing = dao.getFixtureById(fx.id)
+                            if (fx.scoreHome != null && fx.scoreAway != null &&
+                                SettlementEngine.hasScoreConflict(
+                                    existing?.scoreHome, existing?.scoreAway, fx.scoreHome, fx.scoreAway
+                                )
+                            ) {
+                                conflictsDetected++
+                            }
+                            if (fx.status == "FINISHED") finishedFound++
+                        }
+
+                        if (result.items.isNotEmpty()) {
+                            dao.insertFixtures(result.items)
+                            syncedFixtures += result.items.size
+                        }
+                        currentPage++
+                    }
+                    dao.updateCompetitionLastSynced(comp.id, nowFormatted)
+                }
+
+                // Trigger settlement pass on finished fixtures
+                val settlementReport = performSettlementPass(context)
+
+                val newStatus = when {
+                    errors.isNotEmpty() && syncedFixtures == 0 -> "Error"
+                    errors.isNotEmpty() -> "Degraded"
+                    enabledCompetitions.isEmpty() -> "Ready (No leagues enabled)"
+                    else -> "Connected"
+                }
+                val lastSuccess = if (errors.isEmpty() || syncedFixtures > 0) nowFormatted
+                else existingState?.lastSuccessTimestamp.orEmpty()
+
+                dao.upsertProviderState(
+                    ProviderStateEntity(
+                        providerName = PROVIDER_API_FOOTBALL,
+                        status = newStatus,
+                        lastSuccessTimestamp = lastSuccess,
+                        lastError = if (errors.isEmpty()) "" else errors.joinToString("; "),
+                        requestCount = (existingState?.requestCount ?: 0) + requestsMade,
+                        rateLimitRemaining = latestRemaining,
+                        rateLimitLimit = latestLimit,
+                        subscriptionPlan = existingState?.subscriptionPlan.orEmpty(),
+                        competitionsCount = dao.getCompetitionCount(),
+                        fixturesCount = dao.getLiveFixtureCount(),
+                        isPaused = false
+                    )
+                )
+
+                dao.insertAuditLog(
+                    AuditLogEntity(
+                        id = "sync-$nowMillis",
+                        timestamp = nowFormatted,
+                        category = "WorkManager Autonomous Sync",
+                        action = "Synced $syncedFixtures fixtures across ${enabledCompetitions.size} enabled competitions ($finishedFound finished, $conflictsDetected conflicts). Settled ${settlementReport.settledCount} predictions.",
+                        operator = "workmanager_scheduler",
+                        status = if (errors.isEmpty()) "Success" else "Warning"
+                    )
+                )
+                errors.isEmpty() || syncedFixtures > 0
+            } catch (e: Exception) {
+                val safeMessage = SecureCredentialStore.redactSecrets(
+                    e.localizedMessage ?: "Unknown error",
+                    credentialStore.getBackendAuthToken()
+                )
+                try {
+                    dao.insertAuditLog(
+                        AuditLogEntity(
+                            id = "sync-err-$nowMillis",
+                            timestamp = nowFormatted,
+                            category = "WorkManager Sync Failure",
+                            action = "Sync failed: $safeMessage",
+                            operator = "workmanager_scheduler",
+                            status = "Retry"
+                        )
+                    )
+                } catch (_: Exception) { }
+                false
+            }
+        }
+
+        suspend fun performSettlementPass(context: Context) = withContext(Dispatchers.IO) {
+            val dao = OmegaDatabase.getDatabase(context).omegaDao()
+            val finishedFixtures = dao.getFinishedFixturesOnce()
+            val results = finishedFixtures.mapNotNull { fx ->
+                val h = fx.scoreHome
+                val a = fx.scoreAway
+                if (h != null && a != null) {
+                    MatchResultInput(
+                        fixtureId = fx.id,
+                        scoreHome = h,
+                        scoreAway = a,
+                        htScoreHome = fx.htScoreHome,
+                        htScoreAway = fx.htScoreAway
+                    )
+                } else null
+            }
+            SettlementEngine.settleFinishedFixtures(dao, results, operator = "settlement_worker")
+        }
+
+        suspend fun performModelEligibilityCheck(context: Context) = withContext(Dispatchers.IO) {
+            val dao = OmegaDatabase.getDatabase(context).omegaDao()
+            val eligibleCount = dao.getHistoricalCountByStatus(FootballDataCsvParser.STATUS_TRAINING_ELIGIBLE)
+            val settledCount = dao.getSettledPredictionsCount()
+            val nowMillis = System.currentTimeMillis()
+            val nowFormatted = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(nowMillis))
+            val status = if (eligibleCount >= 500) "Ready for Retrain" else "Collecting Data"
+            dao.insertAuditLog(
+                AuditLogEntity(
+                    id = "model-check-$nowMillis",
+                    timestamp = nowFormatted,
+                    category = "Model Eligibility Check",
+                    action = "Chronologically eligible historical matches: $eligibleCount; settled app predictions: $settledCount. Status: $status.",
+                    operator = "model_check_worker",
+                    status = status
+                )
+            )
+        }
+    }
+}
+
+class OmegaSettlementWorker(
+    appContext: Context,
+    workerParams: WorkerParameters
+) : CoroutineWorker(appContext, workerParams) {
+    override suspend fun doWork(): Result {
+        return try {
+            OmegaSyncWorker.performSettlementPass(applicationContext)
+            Result.success()
+        } catch (_: Exception) {
+            Result.retry()
+        }
+    }
+}
+
+class OmegaModelCheckWorker(
+    appContext: Context,
+    workerParams: WorkerParameters
+) : CoroutineWorker(appContext, workerParams) {
+    override suspend fun doWork(): Result {
+        return try {
+            OmegaSyncWorker.performModelEligibilityCheck(applicationContext)
+            Result.success()
+        } catch (_: Exception) {
+            Result.retry()
+        }
+    }
+}

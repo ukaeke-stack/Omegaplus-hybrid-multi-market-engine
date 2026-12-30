@@ -6,6 +6,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.ClearAll
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -18,7 +20,9 @@ import com.example.viewmodel.OmegaUiState
 @Composable
 fun BookingCentreScreen(
     state: OmegaUiState,
-    onGenerateBookingCode: () -> Unit
+    onGenerateBookingCode: () -> Unit,
+    onSelectAll: () -> Unit = {},
+    onClearBasket: () -> Unit = {}
 ) {
     LazyColumn(
         modifier = Modifier
@@ -30,9 +34,9 @@ fun BookingCentreScreen(
         item {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.Default.Bookmark, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Text("SportyBet Booking Code Centre", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text("Selection Sharing & Booking Basket", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             }
-            Text("Convert your selected multi-market predictions into an authorised SportyBet booking code.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.outline)
+            Text("Export your selected multi-market predictions into a structured local booking-code format for manual bookmaker import.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.outline)
         }
 
         // Selection Basket Status Card
@@ -45,7 +49,26 @@ fun BookingCentreScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text("Selected Predictions Basket (${state.selectedPredictionsBasket.size} items)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Selected Basket (${state.selectedPredictionsBasket.size} items)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(onClick = onSelectAll) {
+                                Icon(Icons.Default.SelectAll, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Select All")
+                            }
+                            TextButton(onClick = onClearBasket) {
+                                Icon(Icons.Default.ClearAll, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Clear")
+                            }
+                        }
+                    }
+
                     if (state.selectedPredictionsBasket.isEmpty()) {
                         Text("No predictions selected yet. Browse Fixtures or the Prediction Centre and toggle selections into your basket.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
                     } else {
@@ -55,7 +78,7 @@ fun BookingCentreScreen(
                             onClick = onGenerateBookingCode,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("Generate SportyBet Booking Code")
+                            Text("Generate Local Share Booking Code")
                         }
                     }
                 }
@@ -85,7 +108,7 @@ fun BookingCentreScreen(
                             Text(booking.status, fontSize = 10.sp)
                         }
                     }
-                    Text("Bookmaker: ${booking.bookmaker} | Selections: ${booking.selectionsCount} | Odds: ${booking.combinedOdds}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+                    Text("Type: Local Share Code | Selections: ${booking.selectionsCount} | Combined Odds: ${booking.combinedOdds}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
                     Text("Timestamp: ${booking.timestamp}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
                 }
             }

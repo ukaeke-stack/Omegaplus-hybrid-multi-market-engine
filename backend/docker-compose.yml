@@ -1,0 +1,34 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: omega
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      POSTGRES_DB: omegaplus
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U omega -d omegaplus"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      OMEGA_BACKEND_TOKEN: ${OMEGA_BACKEND_TOKEN:?Set OMEGA_BACKEND_TOKEN}
+      CREDENTIAL_ENC_KEY: ${CREDENTIAL_ENC_KEY:?Set CREDENTIAL_ENC_KEY}
+      DATABASE_URL: postgresql://omega:${POSTGRES_PASSWORD}@postgres:5432/omegaplus
+      OMEGA_REGISTRY_DIR: /data/registry
+      OMEGA_ALLOW_INSECURE_LOCAL: "false"
+    volumes:
+      - registry_data:/data/registry
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  registry_data:

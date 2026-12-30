@@ -21,7 +21,23 @@ fun PredictionCentreScreen(
     onMarketFilterSelected: (String) -> Unit,
     onFixtureClick: (String) -> Unit
 ) {
-    val markets = listOf("All", "1X2", "Over/Under 2.5", "Both Teams To Score", "Correct Score", "Corners O/U", "Asian Handicap")
+    val markets = listOf(
+        "All",
+        "1X2",
+        "Double Chance",
+        "Draw No Bet",
+        "Over/Under 1.5",
+        "Over/Under 2.5",
+        "Over/Under 3.5",
+        "Team Goals",
+        "Both Teams To Score",
+        "Correct Score",
+        "Asian Handicap",
+        "European Handicap",
+        "Corners O/U",
+        "Cards O/U",
+        "First-Half Goals"
+    )
 
     val allPredictions = state.fixtures.flatMap { fixture ->
         fixture.predictions.map { pred -> Triple(fixture, pred, fixture.competition) }
@@ -34,10 +50,10 @@ fun PredictionCentreScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Text("Multi-Market Prediction Centre", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        Text("Autonomous probability distribution across supported football markets.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.outline)
+        Text("Exact bivariate score matrix markets. Corners, Cards, and First-Half Goals appear only when real market-specific inputs are available.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
 
         // Market Filter Chips
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -50,43 +66,64 @@ fun PredictionCentreScreen(
             }
         }
 
-        // Predictions List
-        LazyColumn(
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.fillMaxSize()
-        ) {
-            items(allPredictions) { (fixture, pred, comp) ->
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    onClick = { onFixtureClick(fixture.id) }
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+        if (allPredictions.isEmpty()) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                Text(
+                    "No predictions generated for '${state.selectedMarketFilter}' because the required historical inputs (e.g., team corners, cards, or half-time xG) are not yet available for the loaded fixtures.",
+                    modifier = Modifier.padding(16.dp),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+        } else {
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                items(allPredictions) { (fixture, pred, comp) ->
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        onClick = { onFixtureClick(fixture.id) }
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Badge(containerColor = MaterialTheme.colorScheme.primaryContainer) {
-                                Text(comp, fontSize = 10.sp)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Badge(containerColor = MaterialTheme.colorScheme.primaryContainer) {
+                                        Text(comp, fontSize = 10.sp)
+                                    }
+                                    Badge(
+                                        containerColor = if (fixture.isLiveData) MaterialTheme.colorScheme.tertiaryContainer
+                                        else MaterialTheme.colorScheme.secondaryContainer
+                                    ) {
+                                        Text(if (fixture.isLiveData) "LIVE" else "SEED", fontSize = 9.sp)
+                                    }
+                                }
+                                Text(pred.marketName, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.secondary)
                             }
-                            Text(pred.marketName, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.secondary)
-                        }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("${fixture.homeTeam.name} vs ${fixture.awayTeam.name}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                Text("Selection: ${pred.selection}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
-                            }
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text("${(pred.probability * 100).toInt()}%", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                                Text("Odds: ${pred.oddsDecimal}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("${fixture.homeTeam.name} vs ${fixture.awayTeam.name}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                    Text("Selection: ${pred.selection}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text("${(pred.probability * 100).toInt()}%", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                                    Text("Fair Odds: ${pred.oddsDecimal}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+                                }
                             }
                         }
                     }

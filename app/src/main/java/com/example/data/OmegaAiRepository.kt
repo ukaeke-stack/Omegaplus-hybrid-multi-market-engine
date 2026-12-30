@@ -47,25 +47,23 @@ class OmegaAiRepository {
     }
 
     private fun buildFallbackReport(homeTeam: String, awayTeam: String, competition: String, xGHome: Double, xGAway: Double): String {
+        val preds = com.example.intelligence.OmegaPredictionEngine.generatePredictions(xGHome, xGAway)
+        val lines = preds.joinToString("\n") { p ->
+            val pct = String.format(java.util.Locale.US, "%.1f%%", p.probability * 100.0)
+            "- **${p.marketName} (${p.selection}):** $pct (fair odds ${p.oddsDecimal}, model: ${p.modelName})"
+        }
         return """
-            ### OMEGAPLUS Statistical Intelligence Report
+            ### OMEGAPLUS Mathematical Summary (Generative AI Unavailable)
+            
+            **Note:** Narrative AI scouting (`Firebase.ai`) is not configured or unreachable in this build. No fabricated commentary or external ML ensemble output is shown.
             
             **Fixture:** $homeTeam vs $awayTeam ($competition)
-            **Calculated Expected Goals:** $homeTeam ($xGHome) - $awayTeam ($xGAway)
+            **Input Expected Goals:** $homeTeam ($xGHome) - $awayTeam ($xGAway)
             
-            **1. Tactical Matchup & Key Battles:**
-            Both sides display high tactical discipline. $homeTeam relies heavily on central dominance and possession retention, while $awayTeam demonstrates rapid transition threat through wide channels.
+            **On-Device Poisson / Dixon-Coles Derived Probabilities:**
+            $lines
             
-            **2. Expected Match Flow & Tempo:**
-            High-intensity opening 20 minutes expected. Field tilt favors $homeTeam in the initial phase, with $awayTeam countering on quick breaks.
-            
-            **3. Multi-Market Probability Insights:**
-            - **1X2 Market:** Home Win probability estimated at 48% based on recent form and home advantage matrix.
-            - **Over/Under 2.5:** Combined xG of ${(xGHome + xGAway)} supports Over 2.5 Goals value probability at 62%.
-            - **Both Teams To Score (BTTS):** High probability (65%) due to defensive vulnerabilities in recent away fixtures.
-            
-            **4. Statistical Confidence & Risk Assessment:**
-            Model Confidence: HIGH. XGBoost ensemble and Poisson Dixon-Coles models agree on strong offensive output.
+            *Non-goal markets (corners, cards, shots, 1H) require verified historical data and are intentionally omitted.*
         """.trimIndent()
     }
 }
