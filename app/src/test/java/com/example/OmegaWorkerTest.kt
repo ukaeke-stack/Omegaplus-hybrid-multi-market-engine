@@ -29,10 +29,10 @@ class OmegaWorkerTest {
 
         val database = OmegaDatabase.getDatabase(context)
         val logs = database.omegaDao().getAllAuditLogs().first()
+        val syncLog = logs.firstOrNull { it.id.startsWith("sync-unconf-") }
 
-        assertTrue("Worker must log background execution into audit_logs", logs.isNotEmpty())
-        val latestLog = logs.first()
-        assertTrue("Latest log must mention Sync", latestLog.category.contains("Sync"))
-        assertEquals("Skipped", latestLog.status)
+        assertNotNull("Worker must write its own unconfigured-sync audit record", syncLog)
+        assertTrue("Sync audit category must be identifiable", syncLog!!.category.contains("Sync"))
+        assertEquals("Unconfigured sync must be recorded as skipped", "Skipped", syncLog.status)
     }
 }

@@ -371,19 +371,30 @@ class SportyBetNigeriaClient:
             )
 
     def _build_client(self) -> httpx.AsyncClient:
-        if self._client_factory is not None:
-            return self._client_factory()
         timeout = httpx.Timeout(connect=8.0, read=15.0, write=10.0, pool=8.0)
+        # Keep the legacy app's ordinary JSON/API request semantics (country,
+        # origin and referer) without impersonating a browser or attempting to
+        # evade upstream access controls. WAF/403 responses remain authoritative.
         headers = {
-            "Accept": "application/json",
+            "Accept": "application/json, text/plain, */*",
             "Content-Type": "application/json",
             "Current-Country": "NG",
             "Accept-Language": "en-NG,en;q=0.9",
+            "Cache-Control": "no-cache",
+            "Pragma": "no-cache",
+            "Origin": self.base_url,
+            "Referer": f"{self.base_url}/ng/",
             "User-Agent": "OMEGAPLUS-HYBRID/1.0",
         }
         if self.partner_api_key:
             headers["Authorization"] = f"Bearer {self.partner_api_key}"
             headers["X-SportyBet-Partner-Key"] = self.partner_api_key
+        if self._client_factory is not None:
+            # Apply the same production headers to injected transports so tests
+            # exercise the actual outbound request contract.
+            client = self._client_factory()
+            client.headers.update(headers)
+            return client
         return httpx.AsyncClient(timeout=timeout, headers=headers, follow_redirects=False)
 
     async def _throttle(self) -> None:
