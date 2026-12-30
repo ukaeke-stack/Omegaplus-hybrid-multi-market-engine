@@ -5,6 +5,7 @@ from unittest.mock import patch
 from app.ml_pipeline import (
     MatchSample,
     ModelRegistry,
+    build_model_catalog_status,
     compute_brier,
     compute_ece,
     compute_log_loss,
@@ -110,6 +111,15 @@ class TestMlPipeline(unittest.TestCase):
             incumbent_holdout = evaluate.call_args_list[1].args[1]
             self.assertEqual(challenger_holdout, incumbent_holdout)
             self.assertEqual(len(challenger_holdout), 18)
+
+    def test_hybrid_artifact_does_not_claim_dynamic_elo_prediction(self):
+        catalog = {
+            row["name"]: row
+            for row in build_model_catalog_status({"DixonColes", "Poisson"})
+        }
+        self.assertTrue(catalog["Poisson"]["trained"])
+        self.assertTrue(catalog["Dixon-Coles"]["trained"])
+        self.assertFalse(catalog["Dynamic Elo"]["trained"])
 
     def test_registry_train_and_rollback(self):
         with tempfile.TemporaryDirectory() as tmp:
