@@ -81,8 +81,8 @@ fun HistoryVaultScreen(
                         }
                         Text("Records: ${state.backendPredictionHistoryCount}", style = MaterialTheme.typography.labelMedium)
                     }
-                    if (state.backendPredictionStatus.isNotBlank()) {
-                        Text(state.backendPredictionStatus, style = MaterialTheme.typography.bodySmall)
+                    if (state.backendPredictionHistoryStatus.isNotBlank()) {
+                        Text(state.backendPredictionHistoryStatus, style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
