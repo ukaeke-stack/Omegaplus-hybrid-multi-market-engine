@@ -458,6 +458,11 @@ class ModelRegistry:
             raise ValueError("Temporal leakage detected in chronological split.")
 
         elo, att, dfn, avg_h, avg_a = fit_elo_and_poisson(train)
+        # rho is a fitted model parameter. It must be estimated from the
+        # chronological training partition only, never from validation/test
+        # outcomes. Recompute it here instead of trusting a caller-provided
+        # value that may have been fitted on the full dataset.
+        rho = fit_dixon_coles_rho(train, att, dfn, avg_h, avg_a)
         version_id = f"m-{int(time.time() * 1000)}"
         draft = ModelArtifact(
             version_id=version_id,
