@@ -150,3 +150,36 @@ async def fetch_public_fixtures(*,league: str|None=None,season: str|None=None,da
  "data_freshness":{"retrieved_at":datetime.now(timezone.utc).isoformat(),"cache_seconds":CACHE_SECONDS,"window_start":start.isoformat(),"window_end":end.isoformat()}}
  async with _CACHE_LOCK: _CACHE[key]=(time.monotonic(),result)
  return result
+
+def public_competitions(season: str | int | None = None) -> list[dict[str, Any]]:
+    """Return the competition discovery subset supported by the public fallback."""
+    today = datetime.now(timezone.utc).date()
+    year = int(season) if season is not None and str(season).isdigit() else _season_start(today)
+    countries = {
+        "39": "England", "40": "England", "78": "Germany", "79": "Germany",
+        "140": "Spain", "135": "Italy", "61": "France", "88": "Netherlands",
+        "94": "Portugal", "2": "World", "3": "World",
+    }
+    items = []
+    for competition_id, meta in COMPETITIONS.items():
+        items.append({
+            "league": {
+                "id": int(competition_id),
+                "name": meta["name"],
+                "type": "League",
+                "logo": "",
+            },
+            "country": {
+                "name": countries.get(competition_id, "International"),
+                "code": "",
+                "flag": "",
+            },
+            "seasons": [{
+                "year": year,
+                "current": True,
+                "start": f"{year}-07-01",
+                "end": f"{year + 1}-06-30",
+            }],
+            "_source": "Public Fixture Sources",
+        })
+    return items
