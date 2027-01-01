@@ -577,6 +577,16 @@ async def af_fixtures(
                 "fixtures",
                 {"league": league, "season": season, "date": date, "from": from_date, "to": to_date, "page": page},
             )
+            if not data.get("response"):
+                # A successful HTTP response can still be empty for a competition
+                # not covered by the configured provider plan.
+                fallback = await fetch_public_fixtures(
+                    league=league, season=season, date_value=date,
+                    from_date=from_date, to_date=to_date,
+                )
+                if fallback.get("response"):
+                    data = fallback
+                    public_sources = fallback.get("sources")
         except HTTPException as primary_error:
             data = await fetch_public_fixtures(
                 league=league, season=season, date_value=date,
