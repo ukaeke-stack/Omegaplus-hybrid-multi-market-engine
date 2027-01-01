@@ -44,7 +44,7 @@ fun CommandCenterScreen(
                 Text("Natural Language Command Centre", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             }
             Text(
-                "Instruct OMEGAPLUS in ordinary language to analyse fixtures and markets, or say \"Configure API-Football\" to inspect provider connectivity.",
+                "Instruct OMEGAPLUS in ordinary language to analyse available fixtures and markets. Data-provider configuration is managed centrally.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.outline
             )
