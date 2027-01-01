@@ -196,7 +196,6 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         refreshCredentialMetadata()
-        testApiFootballConnection()
         loadPersistentData()
         refreshCounts()
     }
