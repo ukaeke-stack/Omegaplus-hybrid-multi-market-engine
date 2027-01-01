@@ -497,6 +497,7 @@ async def af_leagues(country: Optional[str] = None, season: Optional[int] = None
     # Public discovery must not spend the backend's optional paid-provider quota.
     # API-Football discovery remains a separate authenticated admin workflow.
     items = public_competitions(season)
+    rem = lim = None
     if country:
         items = [
             item for item in items
