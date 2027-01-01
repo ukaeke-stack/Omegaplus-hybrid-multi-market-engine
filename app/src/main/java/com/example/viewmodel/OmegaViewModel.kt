@@ -995,7 +995,11 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
                     awayTeam = fixture.awayTeam.name,
                     matchDate = fixture.dateString,
                     modelVersion = OmegaPredictionEngine.MODEL_VERSION,
-                    sourceProvenance = if (fixture.isLiveData) "Live Fixture (${fixture.providerSource})" else "Reference Seed",
+                    sourceProvenance = when (fixture.providerSource) {
+                        "OpenFootball" -> "Public Schedule (OpenFootball; kickoff time unavailable)"
+                        "OpenLigaDB" -> "Public Fixture Feed (OpenLigaDB; community-maintained)"
+                        else -> if (fixture.isLiveData) "Live Fixture (${fixture.providerSource})" else "Reference Seed"
+                    },
                     creationTimestamp = now,
                     settlementStatus = "PENDING",
                     // A live fixture feed does not prove historical kickoff/result-publication chronology.
