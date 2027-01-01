@@ -505,7 +505,7 @@ class ApiFootballClient(
                 list.add(
                     CompetitionEntity(
                         id = "af-$leagueId",
-                        providerName = "API-Football v3",
+                        providerName = item.optString("_source", "API-Football v3"),
                         providerLeagueId = leagueId.toString(),
                         canonicalKey = canonicalize("$countryName|$name"),
                         name = name,
@@ -691,7 +691,7 @@ class ApiFootballClient(
 
                 list.add(
                     FixtureEntity(
-                        id = "af-fx-$fxId",
+                        id = if (item.optString("_source", "API-Football v3") == "API-Football v3") "af-fx-$fxId" else "pub-${item.optString("_source").lowercase(Locale.US)}-$fxId",
                         competition = leagueObj.optString("name", "Unknown League"),
                         homeTeamName = homeName,
                         awayTeamName = awayName,
@@ -702,7 +702,7 @@ class ApiFootballClient(
                         // API-Football fixtures do not provide expected goals. Zero is an unavailable sentinel.
                         xGHome = 0.0,
                         xGAway = 0.0,
-                        providerSource = "API-Football v3",
+                        providerSource = item.optString("_source", "API-Football v3"),
                         providerFixtureId = fxId.toString(),
                         season = leagueObj.optInt("season", 0).takeIf { it > 0 }?.toString().orEmpty(),
                         country = leagueObj.optString("country", ""),

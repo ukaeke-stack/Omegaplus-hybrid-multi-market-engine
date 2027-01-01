@@ -100,6 +100,34 @@ class OmegaSyncWorker(
                 var latestLimit: Int? = existingState?.rateLimitLimit
                 val errors = mutableListOf<String>()
 
+                if (enabledCompetitions.isEmpty()) {
+                    // No paid-provider league catalogue is available on a no-key setup.
+                    // Ask the backend for its supported public fixture catalogue in one request.
+                    val result = client.fetchFixtures(
+                        apiKey = null,
+                        proxyBaseUrl = proxyUrl,
+                        proxyBearerToken = proxyToken
+                    )
+                    requestsMade++
+                    if (!result.isSuccess) {
+                        errors.add(result.errorMessage ?: "Public fixture sources are unavailable.")
+                    } else if (result.items.isNotEmpty()) {
+                        for (fx in result.items) {
+                            val existing = dao.getFixtureById(fx.id)
+                            if (fx.scoreHome != null && fx.scoreAway != null &&
+                                SettlementEngine.hasScoreConflict(
+                                    existing?.scoreHome, existing?.scoreAway, fx.scoreHome, fx.scoreAway
+                                )
+                            ) {
+                                conflictsDetected++
+                            }
+                            if (fx.status == "FINISHED") finishedFound++
+                        }
+                        dao.insertFixtures(result.items)
+                        syncedFixtures += result.items.size
+                    }
+                }
+
                 for (comp in enabledCompetitions) {
                     var currentPage = 1
                     var totalPages = 1
@@ -155,7 +183,8 @@ class OmegaSyncWorker(
                 val newStatus = when {
                     errors.isNotEmpty() && syncedFixtures == 0 -> "Error"
                     errors.isNotEmpty() -> "Degraded"
-                    enabledCompetitions.isEmpty() -> "Ready (No leagues enabled)"
+                    enabledCompetitions.isEmpty() && syncedFixtures > 0 -> "Connected (Public Sources)"
+                    enabledCompetitions.isEmpty() -> "Ready (No public fixtures available)"
                     else -> "Connected"
                 }
                 val lastSuccess = if (errors.isEmpty() || syncedFixtures > 0) nowFormatted

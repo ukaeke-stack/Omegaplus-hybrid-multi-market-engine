@@ -267,13 +267,14 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
         val status = when {
             _uiState.value.backendProviderConfigured && !meta.lastSuccessTimestamp.isNullOrBlank() -> "Connected (Backend Vault)"
             _uiState.value.backendProviderConfigured -> "Configured on Backend"
+            _uiState.value.backendReachable -> "Backend Connected (Public Fallback Enabled)"
             !proxyUrl.isBlank() -> "Proxy Configured (Untested)"
             hasLegacy -> "Legacy Local Key (Migrate Recommended)"
             else -> ApiConnectionStatus.NOT_CONFIGURED.label
         }
         _uiState.update {
             it.copy(
-                showApiKeySetupNotification = readiness.shouldNotifyUserForKey && !it.backendProviderConfigured,
+                showApiKeySetupNotification = readiness.shouldNotifyUserForKey && !it.backendProviderConfigured && proxyUrl.isBlank(),
                 apiKeyNotificationTitle = readiness.notificationTitle,
                 apiKeyNotificationBody = readiness.notificationBody,
                 apiKeySetupInstructions = readiness.setupInstructions,
@@ -285,7 +286,7 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
                 apiFootballPlan = meta.subscriptionPlan.orEmpty(),
                 apiFootballRateLimitRemaining = meta.rateLimitRemaining,
                 apiFootballRateLimitLimit = meta.rateLimitLimit,
-                apiFootballLastMessage = meta.lastError ?: if (proxyUrl.isBlank()) "Backend-first mode: configure your authenticated HTTPS backend." else "Backend proxy: $proxyUrl",
+                apiFootballLastMessage = meta.lastError ?: when { it.backendReachable && !it.backendProviderConfigured -> "API-Football key is optional; public fallback sources are enabled. Source availability is checked during fixture retrieval."; proxyUrl.isBlank() -> "Backend-first mode: configure your authenticated HTTPS backend."; else -> "Backend proxy: $proxyUrl" },
                 backendBaseUrl = proxyUrl,
                 backendStatus = when {
                     proxyUrl.isBlank() -> "Not Deployed / Not Configured"
@@ -565,7 +566,7 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
                     apiFootballRateLimitLimit = status.rateLimitLimit,
                     apiFootballLastMessage = safeMessage,
                     backendConfigPanelMessage = safeMessage,
-                    showApiKeySetupNotification = !status.isConfigured
+                    showApiKeySetupNotification = !status.isConfigured && !status.backendReachable
                 )
             }
         }
@@ -788,8 +789,14 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update {
                 it.copy(
                     backendReachable = health.isReachable,
-                    backendProviderConfigured = health.apiFootballConfigured || it.backendProviderConfigured,
-                    backendStatus = if (health.isReachable) "Healthy (${health.mlEngineVersion ?: "v1"})" else health.message,
+                    backendProviderConfigured = health.apiFootballConfigured,
+                    backendStatus = if (health.isReachable) {
+                        if (health.apiFootballConfigured) "Healthy (${health.mlEngineVersion ?: "v1"})"
+                        else "Healthy (Public Fallback Enabled)"
+                    } else health.message,
+                    apiFootballStatus = if (health.isReachable && !health.apiFootballConfigured) "Connected (Public Fixture Sources)" else it.apiFootballStatus,
+                    apiFootballLastMessage = if (health.isReachable && !health.apiFootballConfigured) "API-Football key is optional; public fallback sources are enabled. Source availability is checked during fixture retrieval." else it.apiFootballLastMessage,
+                    showApiKeySetupNotification = if (health.isReachable) false else it.showApiKeySetupNotification,
                     backendVersion = health.mlEngineVersion.orEmpty()
                 )
             }
@@ -802,7 +809,7 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
     // --- Competition Discovery & Sync ---
     fun discoverApiFootballLeagues(country: String) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isSyncing = true, syncStatusMessage = "Fetching competitions from API-Football...") }
+            _uiState.update { it.copy(isSyncing = true, syncStatusMessage = "Discovering available football competitions...") }
             val proxyUrl = credentialStore.getBackendProxyUrl()
             val proxyToken = credentialStore.getBackendAuthToken()
             val res = apiFootballClient.fetchLeagues(null, country.ifBlank { null }, null, proxyUrl, proxyToken)
@@ -813,7 +820,7 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update {
                     it.copy(
                         isSyncing = false,
-                        syncStatusMessage = "Discovered ${res.items.size} competitions across ${res.items.map { c -> c.country }.distinct().size} countries."
+                        syncStatusMessage = "Discovered ${res.items.size} competitions from ${res.items.map { c -> c.country }.distinct().size} countries/sources."
                     )
                 }
             } else {
@@ -995,7 +1002,11 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
                     awayTeam = fixture.awayTeam.name,
                     matchDate = fixture.dateString,
                     modelVersion = OmegaPredictionEngine.MODEL_VERSION,
-                    sourceProvenance = if (fixture.isLiveData) "Live Fixture (${fixture.providerSource})" else "Reference Seed",
+                    sourceProvenance = when (fixture.providerSource) {
+                        "OpenFootball" -> "Public Schedule (OpenFootball; kickoff time unavailable)"
+                        "OpenLigaDB" -> "Public Fixture Feed (OpenLigaDB; community-maintained)"
+                        else -> if (fixture.isLiveData) "Live Fixture (${fixture.providerSource})" else "Reference Seed"
+                    },
                     creationTimestamp = now,
                     settlementStatus = "PENDING",
                     // A live fixture feed does not prove historical kickoff/result-publication chronology.
