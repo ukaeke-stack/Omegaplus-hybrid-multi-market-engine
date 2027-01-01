@@ -618,8 +618,10 @@ async def af_fixtures(
             )
         # This call is made only after the backend itself fetched the provider
         # response. Public dataset-ingest requests cannot assert trusted chronology.
-        rep = ingest_matches(db, raw_inputs, trusted_server_observation=True)
-        report = rep.__dict__
+        # If the only source is date-only, retain it for display without inventing kickoff.
+        if raw_inputs:
+            rep = ingest_matches(db, raw_inputs, trusted_server_observation=True)
+            report = rep.__dict__
     return {"count": len(items), "rate_limit_remaining": rem, "rate_limit_limit": lim, "ingestion_report": report, "fixtures": items, "response": items, "paging": data.get("paging") or {"current": 1, "total": 1}, "errors": data.get("errors") or {}, "sources": public_sources or data.get("sources"), "data_freshness": data.get("data_freshness")}
 
 
