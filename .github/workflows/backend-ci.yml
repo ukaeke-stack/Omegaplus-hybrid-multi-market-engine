@@ -1,4 +1,5 @@
 name: OMEGAPLUS backend CI
+# Trigger a verified Android debug APK build for mainline candidates.
 
 on:
   pull_request:
