@@ -197,8 +197,7 @@ class RawMatchPayload(BaseModel):
 
 
 class DatasetIngestRequest(BaseModel):
-    source_name: str
-    source_version: str = "1.0"    samples: List[SamplePayload] = []
+    source_name: str    source_version: str = "1.0"    samples: List[SamplePayload] = []
     matches: List[RawMatchPayload] = []
 
 
@@ -397,8 +396,7 @@ async def save_admin_api_football_credentials(payload: CredentialPayload):
     raw_key = (payload.api_key or "").strip()
     try:
         vault.save_credential(raw_key)
-    except ValueError as exc:        raise HTTPException(status_code=400, detail=str(exc))
-    except RuntimeError as exc:
+    except ValueError as exc:        raise HTTPException(status_code=400, detail=str(exc))    except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc))
 
     ok, msg, plan, rem, lim = await _probe_api_football_status(raw_key)
@@ -597,8 +595,7 @@ async def af_fixtures(
                 continue
             raw_inputs.append(
                 RawMatchInput(
-                    provider=source_name,
-                    provider_match_id=str(item.get("_source_id") or fx_id),
+                    provider=source_name,                    provider_match_id=str(item.get("_source_id") or fx_id),
                     competition=lg.get("name") or "Unknown",
                     season=str(lg.get("season") or season or ""),
                     home_team=(tm.get("home") or {}).get("name") or "",
@@ -797,8 +794,7 @@ def generate_predictions(req: GeneratePredictionsRequest):
 
     aux = AuxiliaryStatsInput(**req.aux.model_dump()) if req.aux else None
     preds, skipped = generate_multi_market_predictions(
-        fixture_id=req.fixture_id,
-        competition=req.competition,
+        fixture_id=req.fixture_id,        competition=req.competition,
         home_team=req.home_team,
         away_team=req.away_team,
         kickoff_timestamp=req.kickoff_timestamp,
@@ -997,8 +993,7 @@ def train_model(req: TrainRequest):
         "INSERT INTO model_versions (version_id, model_name, family, status, trained_flag, train_size, val_size, test_size, brier_score, log_loss, ece, accuracy, roi_pct, trained_at_epoch, notes) "
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
-            artifact.version_id,
-            artifact.model_name,
+            artifact.version_id,            artifact.model_name,
             "DixonColes",
             artifact.status,
             db.bool_param(True),
@@ -1197,8 +1192,7 @@ def _require_scheduler_auth(authorization: Optional[str] = Header(default=None))
 
 async def _execute_admin_job(job_name: str) -> dict[str, Any]:
     allowed = {"settle", "validate", "evaluate_retrain", "provider_health", "sync_fixtures", "generate_predictions"}
-    if job_name not in allowed:
-        raise HTTPException(status_code=400, detail=f"Unsupported job '{job_name}'. Allowed: {sorted(allowed)}")
+    if job_name not in allowed:        raise HTTPException(status_code=400, detail=f"Unsupported job '{job_name}'. Allowed: {sorted(allowed)}")
 
     owner = f"job-{uuid.uuid4().hex[:6]}"
     if not db.acquire_lock(f"lock_{job_name}", owner, ttl_seconds=180):
@@ -1244,9 +1238,24 @@ async def _execute_admin_job(job_name: str) -> dict[str, Any]:
         if job_name == "sync_fixtures":
             raw_key = vault.get_decrypted_key()
             if not raw_key:
-                msg = "Skipped fixture sync: API-Football credential not configured on backend."
-                jid = db.record_job("sync_fixtures", "SKIPPED", summary=msg)
-                return {"job_id": jid, "job_name": job_name, "status": "SKIPPED", "summary": msg}
+                # Keep the scheduled fixture pipeline useful without a paid provider key.
+                # Public sources are normalized through the same trusted backend adapter;
+                # date-only records are returned to the app but not ingested as timed matches.
+                fallback = await af_fixtures(ingest=True)
+                source_counts = {
+                    name: details.get("count", 0)
+                    for name, details in (fallback.get("sources") or {}).items()
+                    if isinstance(details, dict)
+                }
+                total = fallback.get("count", 0)
+                status = "COMPLETED" if total else "WARNING"
+                msg = (
+                    f"Public fixture sync retrieved {total} fixtures. "
+                    f"Source counts: {source_counts}. "
+                    "OpenFootball date-only rows are excluded from canonical training ingestion."
+                )
+                jid = db.record_job("sync_fixtures", status, summary=msg)
+                return {"job_id": jid, "job_name": job_name, "status": status, "summary": msg, "sources": fallback.get("sources")}
             enabled = db.list_enabled_competitions()
             if not enabled:
                 msg = "Skipped fixture sync: no competitions are enabled (sync_enabled=TRUE) in database."
@@ -1398,7 +1407,6 @@ async def _run_scheduled_cycle(source: str = "cloud_scheduler") -> dict[str, Any
 @app.post("/api/v1/admin/jobs/{job_name}", dependencies=[Depends(require_https), Depends(require_auth)])
 async def run_admin_job(job_name: str):
     return await _execute_admin_job(job_name)
-
 
 @app.post("/api/v1/admin/scheduler/tick", dependencies=[Depends(require_https), Depends(_require_scheduler_auth)])
 async def scheduler_tick(job: Optional[str] = Query(default=None)):
