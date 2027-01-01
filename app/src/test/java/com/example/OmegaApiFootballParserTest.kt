@@ -58,6 +58,29 @@ class OmegaApiFootballParserTest {
     }
 
     @Test
+    fun testParsePublicScheduleFixtureKeepsSourceAndTbdKickoff() {
+        val json = """
+            {
+              "response": [
+                {
+                  "fixture": {"id": 1234567, "date": "2027-01-02", "status": {"short": "NS"}},
+                  "league": {"name": "Premier League", "season": 2026},
+                  "teams": {"home": {"name": "Home FC"}, "away": {"name": "Away FC"}},
+                  "goals": {"home": null, "away": null},
+                  "_source": "OpenFootball",
+                  "_time_precision": "date_only"
+                }
+              ]
+            }
+        """.trimIndent()
+        val result = ApiFootballClient.parseFixturesResponse(json, "2027-01-01 00:00:00")
+        val fixture = result.items.single()
+        assertEquals("OpenFootball", fixture.providerSource)
+        assertEquals("TBD", fixture.kickoffTime)
+        assertTrue(fixture.isLiveData)
+    }
+
+    @Test
     fun testParseFixturesWithScoresAndPaging() {
         val json = """
             {
