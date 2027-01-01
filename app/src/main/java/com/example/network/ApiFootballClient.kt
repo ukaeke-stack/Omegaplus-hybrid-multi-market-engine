@@ -166,7 +166,7 @@ class ApiFootballClient(
             } catch (e: IOException) {
                 lastError = e
                 if (attempt < maxAttempts) {
-                    delay(500L * (1L shl (attempt - 1)))
+                    delay(2_000L * (1L shl (attempt - 1)).coerceAtMost(4L))
                 }
             }
         }
