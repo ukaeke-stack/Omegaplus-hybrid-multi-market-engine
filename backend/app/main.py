@@ -492,7 +492,7 @@ async def af_countries():
     return {"count": len(items), "rate_limit_remaining": rem, "rate_limit_limit": lim, "countries": items}
 
 
-@app.get("/api/v1/providers/api-football/leagues", dependencies=[Depends(require_https), Depends(require_auth)])
+@app.get("/api/v1/providers/api-football/leagues", dependencies=[Depends(require_https)])
 async def af_leagues(country: Optional[str] = None, season: Optional[int] = None):
     raw_key = vault.get_decrypted_key()
     rem = lim = None
@@ -558,7 +558,7 @@ async def af_teams(league: str, season: str):
     return {"count": len(items), "rate_limit_remaining": rem, "rate_limit_limit": lim, "teams": items}
 
 
-@app.get("/api/v1/providers/api-football/fixtures", dependencies=[Depends(require_https), Depends(require_auth)])
+@app.get("/api/v1/providers/api-football/fixtures", dependencies=[Depends(require_https)])
 async def af_fixtures(
     league: Optional[str] = None,
     season: Optional[str] = None,
