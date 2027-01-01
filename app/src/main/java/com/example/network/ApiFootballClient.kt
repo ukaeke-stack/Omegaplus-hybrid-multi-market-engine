@@ -691,7 +691,7 @@ class ApiFootballClient(
 
                 list.add(
                     FixtureEntity(
-                        id = "af-fx-$fxId",
+                        id = if (item.optString("_source", "API-Football v3") == "API-Football v3") "af-fx-$fxId" else "pub-${item.optString("_source").lowercase(Locale.US)}-$fxId",
                         competition = leagueObj.optString("name", "Unknown League"),
                         homeTeamName = homeName,
                         awayTeamName = awayName,
