@@ -312,8 +312,7 @@ class MainActivity : ComponentActivity() {
                                     competitions = competitions,
                                     onDiscoverLeagues = { viewModel.discoverApiFootballLeagues(it) },
                                     onToggleCompetition = { id, enabled -> viewModel.toggleCompetitionSync(id, enabled) },
-                                    onSyncEnabled = { viewModel.syncEnabledCompetitions() },
-                                    onNavigateToConfig = { navController.navigate(Screen.ApiFootballConfig.route) }
+                                    onSyncEnabled = { viewModel.syncEnabledCompetitions() }
                                 )
                             }
                             composable(Screen.HistoricalImport.route) {
