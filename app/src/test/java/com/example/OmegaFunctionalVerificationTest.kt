@@ -451,6 +451,7 @@ class OmegaFunctionalVerificationTest {
         // 2. Authentication required
         mockStatus(401, """{"detail":"Invalid bearer token"}""")
         awaitCondition { !vm.uiState.value.isCheckingSportybet && vm.uiState.value.sportybetAdminStatus == "Authentication required" }
+        composeRule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("admin_sportybet_status_card"))
         composeRule.onNodeWithText("Authentication required").assertIsDisplayed()
 
         // 3. Access restricted
