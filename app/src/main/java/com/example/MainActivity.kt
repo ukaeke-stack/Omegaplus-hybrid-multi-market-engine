@@ -45,6 +45,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         viewModel.syncBackgroundWorkersWithPreference()
+        viewModel.testApiFootballConnection()
 
         setContent {
             MyApplicationTheme {
