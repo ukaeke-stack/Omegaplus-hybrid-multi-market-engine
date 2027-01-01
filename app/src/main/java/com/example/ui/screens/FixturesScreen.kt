@@ -10,6 +10,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.OmegaRepository
@@ -21,7 +22,8 @@ fun FixturesScreen(
     state: OmegaUiState,
     onSearchQueryChanged: (String) -> Unit,
     onCompetitionSelected: (String) -> Unit,
-    onFixtureClick: (String) -> Unit
+    onFixtureClick: (String) -> Unit,
+    onSyncFixtures: () -> Unit
 ) {
     val filteredFixtures = state.fixtures.filter { fixture ->
         val matchesSearch = fixture.homeTeam.name.contains(state.searchQuery, ignoreCase = true) ||
@@ -76,13 +78,47 @@ fun FixturesScreen(
             }
         }
 
+        // Sync is available directly where the user expects to see fixtures.
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = onSyncFixtures,
+                enabled = !state.isSyncing,
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(if (state.isSyncing) "Refreshing..." else "Refresh Public Fixtures")
+            }
+            Text(
+                "${filteredFixtures.size} shown / ${state.fixtures.size} loaded",
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.align(Alignment.CenterVertically)
+            )
+        }
+        if (state.syncStatusMessage.isNotBlank()) {
+            Text(state.syncStatusMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+        }
+
         // Fixtures List
         LazyColumn(
             verticalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier.weight(1f).fillMaxWidth()
         ) {
-            items(filteredFixtures) { fixture ->
-                FixtureCard(fixture = fixture, onClick = { onFixtureClick(fixture.id) })
+            if (filteredFixtures.isEmpty()) {
+                item {
+                    Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("No public fixtures loaded", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text(
+                                if (state.isSyncing) "The app is retrieving fixtures from the central public data service."
+                                else "Tap Refresh Public Fixtures. If the result remains empty, the sync status above will show the provider or storage error.",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                }
+            } else {
+                items(filteredFixtures, key = { it.id }) { fixture ->
+                    FixtureCard(fixture = fixture, onClick = { onFixtureClick(fixture.id) })
+                }
             }
         }
     }
