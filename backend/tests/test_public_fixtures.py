@@ -7,6 +7,12 @@ class PublicFixtureAdapterTests(unittest.TestCase):
   self.assertEqual(item["fixture"]["date"],"2027-01-02T15:00:00Z")
   self.assertEqual(item["goals"],{"home":2,"away":1})
   self.assertEqual(item["_time_precision"],"timestamp")
+ def test_openliga_does_not_publish_half_time_as_final_score(self):
+  item=normalize_openligadb_match({"matchID":124,"matchDateTime":"2027-01-02T15:00:00","leagueName":"Premier League","leagueSeason":2026,"matchIsFinished":False,"team1":{"teamName":"Home FC"},"team2":{"teamName":"Away FC"},"matchResults":[{"resultTypeID":1,"pointsTeam1":1,"pointsTeam2":0}]})
+  self.assertEqual(item["goals"],{"home":None,"away":None})
+  self.assertEqual(item["fixture"]["status"]["short"],"NS")
+  self.assertEqual(item["fixture"]["date"],"2027-01-02")
+  self.assertEqual(item["_time_precision"],"date_only")
  def test_openfootball_never_invents_kickoff(self):
   item=normalize_openfootball_match({"date":"2027-01-02","team1":"Home FC","team2":"Away FC","score":{}},"39","Premier League",2026)
   self.assertEqual(item["fixture"]["date"],"2027-01-02")
