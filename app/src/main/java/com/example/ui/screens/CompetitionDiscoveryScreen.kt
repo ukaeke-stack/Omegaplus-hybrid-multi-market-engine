@@ -56,7 +56,7 @@ fun CompetitionDiscoveryScreen(
             }
             Spacer(Modifier.height(4.dp))
             Text(
-                "Discover leagues, cups, women's, and youth competitions from API-Football without hardcoded caps. Discovered competitions are not counted as synchronized until fixtures are pulled.",
+                "Browse competitions supplied by the centrally managed public data sources. Discovered competitions are not counted as synchronized until fixtures are pulled.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.outline
             )
@@ -80,26 +80,6 @@ fun CompetitionDiscoveryScreen(
             }
         }
 
-        if (!state.hasApiFootballKey && state.backendBaseUrl.isBlank()) {
-            item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
-                ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("API-Football Not Configured", fontWeight = FontWeight.Bold)
-                        Text(
-                            "Add an API-Football key or HTTPS backend proxy to discover competitions and pull live fixtures.",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                        Button(onClick = onNavigateToConfig, modifier = Modifier.testTag("go_to_api_config_button")) {
-                            Text("Configure API-Football")
-                        }
-                    }
-                }
-            }
-        }
-
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -117,7 +97,7 @@ fun CompetitionDiscoveryScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         Button(
                             onClick = { onDiscoverLeagues(countryQuery.trim()) },
-                            enabled = !state.isSyncing && (state.hasApiFootballKey || state.backendBaseUrl.isNotBlank()),
+                            enabled = !state.isSyncing,
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("discover_leagues_button")
@@ -164,7 +144,7 @@ fun CompetitionDiscoveryScreen(
         if (filtered.isEmpty()) {
             item {
                 Text(
-                    "No competitions stored yet. Configure API-Football and tap Discover to load competitions.",
+                    "No competitions stored yet. Tap Discover to load the public competition catalogue.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.outline
                 )
