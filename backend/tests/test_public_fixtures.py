@@ -15,6 +15,10 @@ class PublicFixtureAdapterTests(unittest.TestCase):
  def test_finished_openfootball_score(self):
   item=normalize_openfootball_match({"date":"2027-01-02","team1":"Home FC","team2":"Away FC","score":{"ft":[3,0]}},"39","Premier League",2026)
   self.assertEqual(item["goals"],{"home":3,"away":0})
+ def test_openfootball_array_score_is_not_misread_as_a_final_result(self):
+  item=normalize_openfootball_match({"date":"2027-01-02","team1":"Home FC","team2":"Away FC","score":[0,0]},"39","Premier League",2026)
+  self.assertEqual(item["goals"],{"home":None,"away":None})
+  self.assertEqual(item["fixture"]["status"]["short"],"NS")
  def test_invalid_date_ranges_fail_closed(self):
   with self.assertRaises(ValueError): _window(None,"2027-01-10","2027-02-20")
   with self.assertRaises(ValueError): _window(None,"2027-01-10","2027-01-01")
