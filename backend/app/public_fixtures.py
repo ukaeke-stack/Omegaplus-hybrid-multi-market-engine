@@ -97,6 +97,9 @@ async def _openliga(client: httpx.AsyncClient, season: int, start: date, end: da
   r=await client.get(f"{OPENLIGA}/getavailableleagues/{season}"); r.raise_for_status(); rows=r.json()
   selected_by_comp={}
   for row in rows if isinstance(rows,list) else []:
+   # The catalog mixes football, women's football, ice hockey and test leagues.
+   sport=(row.get("sport") or {}).get("sportName") or ""
+   if "football" not in sport.lower(): continue
    cid,_=_comp(row.get("leagueName") or "")
    if row.get("leagueShortcut") and cid and (not league or cid==str(league)) and cid not in selected_by_comp:
     selected_by_comp[cid]=(str(row["leagueShortcut"]),str(row.get("leagueName") or ""))
