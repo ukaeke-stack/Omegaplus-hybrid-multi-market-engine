@@ -32,6 +32,8 @@ import com.example.worker.OmegaSettlementWorker
 import com.example.worker.OmegaSyncWorker
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -823,33 +825,42 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
     fun syncEnabledCompetitions() {
         viewModelScope.launch {
             _uiState.update {
-                it.copy(isSyncing = true, syncStatusMessage = "Retrieving public fixtures and verifying local database...")
+                it.copy(isSyncing = true, syncStatusMessage = "Retrieving public fixtures (maximum 150 seconds)...")
             }
-            val ok = OmegaSyncWorker.performSynchronization(getApplication())
-            val diagnostics = withContext(Dispatchers.IO) {
-                Triple(
-                    dao.getFixtureCount(),
-                    dao.getLiveFixtureCount(),
-                    dao.getProviderState(OmegaSyncWorker.PROVIDER_API_FOOTBALL)
-                )
-            }
-            val totalCount = diagnostics.first
-            val liveCount = diagnostics.second
-            val provider = diagnostics.third
-            val detail = provider?.lastError?.takeIf { it.isNotBlank() }
-            val message = when {
-                liveCount > 0 && ok ->
-                    "Sync verified: $liveCount public fixtures in local storage ($totalCount total). Provider: ${provider?.status ?: "Unknown"}."
-                liveCount > 0 ->
-                    "Partial sync: $liveCount public fixtures stored ($totalCount total). Provider: ${provider?.status ?: "Unknown"}.${detail?.let { " Error: $it" } ?: ""}"
-                else ->
-                    "No public fixtures are available in the app database. Provider: ${provider?.status ?: "Unknown"}.${detail?.let { " Diagnostic: $it" } ?: " Check the backend response and parser audit log."}"
-            }
-            _uiState.update {
-                it.copy(
-                    isSyncing = false,
-                    syncStatusMessage = message
-                )
+            try {
+                val ok = withTimeout(150_000L) {
+                    OmegaSyncWorker.performSynchronization(getApplication())
+                }
+                val diagnostics = withContext(Dispatchers.IO) {
+                    Triple(
+                        dao.getFixtureCount(),
+                        dao.getLiveFixtureCount(),
+                        dao.getProviderState(OmegaSyncWorker.PROVIDER_API_FOOTBALL)
+                    )
+                }
+                val totalCount = diagnostics.first
+                val liveCount = diagnostics.second
+                val provider = diagnostics.third
+                val detail = provider?.lastError?.takeIf { it.isNotBlank() }
+                val message = when {
+                    liveCount > 0 && ok ->
+                        "Sync verified: $liveCount public fixtures in local storage ($totalCount total). Provider: ${provider?.status ?: "Unknown"}."
+                    liveCount > 0 ->
+                        "Partial sync: $liveCount public fixtures stored ($totalCount total). Provider: ${provider?.status ?: "Unknown"}.${detail?.let { " Error: $it" } ?: ""}"
+                    else ->
+                        "No public fixtures are available in the app database. Provider: ${provider?.status ?: "Unknown"}.${detail?.let { " Diagnostic: $it" } ?: " Check the backend response and parser audit log."}"
+                }
+                _uiState.update { it.copy(syncStatusMessage = message) }
+            } catch (e: TimeoutCancellationException) {
+                _uiState.update {
+                    it.copy(syncStatusMessage = "Fixture sync timed out after 150 seconds. The app stopped waiting; check connection and retry.")
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(syncStatusMessage = "Fixture sync failed: ${e.localizedMessage ?: e.javaClass.simpleName}")
+                }
+            } finally {
+                _uiState.update { it.copy(isSyncing = false) }
             }
         }
     }
