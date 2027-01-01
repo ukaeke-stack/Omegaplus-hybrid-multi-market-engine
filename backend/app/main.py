@@ -494,41 +494,14 @@ async def af_countries():
 
 @app.get("/api/v1/providers/api-football/leagues", dependencies=[Depends(require_https)])
 async def af_leagues(country: Optional[str] = None, season: Optional[int] = None):
-    raw_key = vault.get_decrypted_key()
-    rem = lim = None
-    if raw_key:
-        try:
-            data, rem, lim = await _fetch_api_football_json("leagues", {"country": country, "season": season})
-            items = data.get("response") or []
-        except HTTPException:
-            items = public_competitions(season)
-    else:
-        items = public_competitions(season)
+    # Public discovery must not spend the backend's optional paid-provider quota.
+    # API-Football discovery remains a separate authenticated admin workflow.
+    items = public_competitions(season)
     if country:
         items = [
             item for item in items
             if country.lower() in ((item.get("country") or {}).get("name") or "").lower()
         ]
-    for item in items:
-        lg = item.get("league") or {}
-        ct = item.get("country") or {}
-        lid = lg.get("id")
-        name = (lg.get("name") or "").strip()
-        if lid and name:
-            cname = (ct.get("name") or "International").strip()
-            seasons = item.get("seasons") or []
-            cur_season = next((str(s["year"]) for s in seasons if s.get("current")), str(seasons[-1]["year"]) if seasons else "")
-            provider = item.get("_source") or "API-Football v3"
-            db.upsert_competition(
-                comp_id=f"public-{lid}" if provider == "Public Fixture Sources" else f"af-{lid}",
-                provider=provider,
-                provider_league_id=str(lid),
-                canonical_key=f"{cname.lower()}_{name.lower()}".replace(" ", "_"),
-                name=name,
-                country=cname,
-                league_type=lg.get("type") or "League",
-                season=cur_season,
-            )
     return {"count": len(items), "rate_limit_remaining": rem, "rate_limit_limit": lim, "leagues": items}
 
 
@@ -567,8 +540,14 @@ async def af_fixtures(
     to_date: Optional[str] = Query(default=None, alias="to"),
     page: int = Query(default=1, ge=1),
     ingest: bool = False,
+    authorization: Optional[str] = Header(default=None),
 ):
-    raw_key = vault.get_decrypted_key()
+    if ingest:
+        require_auth(authorization)
+    # Public fixture reads use no-key sources by default. Optional paid API-Football
+    # access is opt-in at the server environment level to protect its quota.
+    use_paid_provider = os.environ.get("OMEGA_PUBLIC_API_FOOTBALL_ENABLED", "false").lower() == "true"
+    raw_key = vault.get_decrypted_key() if use_paid_provider else None
     public_sources = None
     rem = lim = None
     if raw_key:
