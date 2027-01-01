@@ -44,14 +44,14 @@ class OmegaApiKeySecurityTest {
         // Blank proxy -> blocked (never falls back to v3.football.api-sports.io)
         val noProxyStatus = client.testStatus(apiKey = key, proxyBaseUrl = null, proxyBearerToken = null)
         assertFalse(noProxyStatus.isSuccess)
-        assertTrue(noProxyStatus.message.contains("backend", ignoreCase = true))
+        assertTrue(noProxyStatus.message.contains("fixture service", ignoreCase = true))
 
         // Plain HTTP proxy -> blocked
         val httpProxyStatus = client.testStatus(apiKey = key, proxyBaseUrl = "http://insecure.example.com", proxyBearerToken = "tok")
         assertFalse(httpProxyStatus.isSuccess)
 
         // Direct league fetch without HTTPS backend proxy -> blocked, never leaks secret
-        val leagues = client.fetchLeagues(apiKey = key, country = "England", proxyBaseUrl = "")
+        val leagues = client.fetchLeagues(apiKey = key, country = "England", proxyBaseUrl = "http://insecure.example.com")
         assertFalse(leagues.isSuccess)
         assertFalse(leagues.errorMessage.orEmpty().contains(key))
     }
