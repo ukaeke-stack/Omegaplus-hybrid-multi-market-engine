@@ -55,11 +55,22 @@ def normalize_openligadb_match(m: dict[str,Any]) -> dict[str,Any]|None:
  mid=m.get("matchID"); league=m.get("leagueName") or ""
  cid,meta=_comp(league)
  if not mid or not home.strip() or not away.strip() or not cid: return None
+ finished=bool(m.get("matchIsFinished"))
  results=m.get("matchResults") or []
- final=sorted(results,key=lambda r:int(r.get("resultTypeID") or 0),reverse=True)[0] if results else {}
+ final=sorted(results,key=lambda r:int(r.get("resultTypeID") or 0),reverse=True)[0] if results and finished else {}
  hg,ag=final.get("pointsTeam1"),final.get("pointsTeam2")
  if not isinstance(hg,int) or not isinstance(ag,int): hg=ag=None
- finished=bool(m.get("matchIsFinished")); kickoff=m.get("matchDateTimeUTC") or m.get("matchDateTime")
+ raw_utc=m.get("matchDateTimeUTC")
+ kickoff=None
+ if raw_utc:
+  try:
+   parsed=datetime.fromisoformat(str(raw_utc).replace("Z","+00:00"))
+   if parsed.tzinfo is not None: kickoff=str(raw_utc)
+  except ValueError:
+   pass
+ if kickoff is None:
+  local_value=m.get("matchDateTime")
+  kickoff=str(local_value)[:10] if local_value else None
  return {"fixture":{"id":int(mid),"date":kickoff,"timestamp":None,"timezone":m.get("timeZoneID"),"venue":{"name":(m.get("location") or {}).get("locationStadium") or "TBD"},"status":{"long":"Match Finished" if finished else "Not Started","short":"FT" if finished else "NS","elapsed":None}},
  "league":{"id":int(cid),"name":league or meta["name"],"country":"","season":int(m.get("leagueSeason") or 0),"round":(m.get("group") or {}).get("groupName")},
  "teams":{"home":{"id":(m.get("team1") or {}).get("teamId"),"name":home,"winner":hg is not None and ag is not None and hg>ag},"away":{"id":(m.get("team2") or {}).get("teamId"),"name":away,"winner":hg is not None and ag is not None and ag>hg}},
