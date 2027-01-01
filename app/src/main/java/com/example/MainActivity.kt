@@ -46,7 +46,9 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         viewModel.syncBackgroundWorkersWithPreference()
-        viewModel.testApiFootballConnection()
+        // The fixture sync is the single startup probe. Running a separate provider
+        // status request in parallel can consume the short retry window while Render
+        // is waking its free-tier instance.
         viewModel.syncEnabledCompetitions()
 
         setContent {
