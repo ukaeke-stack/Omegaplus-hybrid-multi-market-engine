@@ -206,7 +206,7 @@ async def fetch_public_fixtures(*,league: str|None=None,season: str|None=None,da
  for item in football[0]+liga[0]+sportscore[0]:
   fx=item["fixture"]; teams=item["teams"]
   k="|".join((str(fx.get("date") or "")[:10],teams["home"]["name"].casefold(),teams["away"]["name"].casefold()))
-  merged[k]=item # OpenLiga is applied last and wins when both list the same fixture.
+  merged[k]=item # SportScore is applied last and wins when it has a fresher live state.
  fixtures=sorted(merged.values(),key=lambda x:(x["fixture"].get("date") or "",x["league"]["name"],x["teams"]["home"]["name"]))
  result={"response":fixtures,"paging":{"current":1,"total":1},"errors":{},
  "sources":{"SportScore":{"status":"available" if sportscore[0] else ("error" if sportscore[1] else "no_matching_fixtures"),"count":len(sportscore[0]),"note":"Live and recent scores; visible Powered by SportScore attribution required."},
