@@ -190,8 +190,11 @@ class ApiFootballClient(
 
         val start = System.currentTimeMillis()
         try {
-            val url = buildUrl("/status", proxyBaseUrl = proxyBaseUrl)
-            val (code, body, rl) = executeGetWithRetry(url, apiKey, proxyBearerToken, maxAttempts = 2)
+            // Test the authenticated fixture route, not /proxy/status. The latter
+            // requires an API-Football credential and incorrectly reports a healthy
+            // public-source backend as unavailable on no-key deployments.
+            val url = buildUrl("/fixtures", mapOf("ingest" to "false"), proxyBaseUrl)
+            val (code, body, _) = executeGetWithRetry(url, apiKey = null, proxyBearerToken = proxyBearerToken, maxAttempts = 2)
             val latency = (System.currentTimeMillis() - start).toInt()
             if (code !in 200..299 || body.isNullOrBlank()) {
                 return@withContext ApiFootballStatusResult(
@@ -199,12 +202,21 @@ class ApiFootballClient(
                     statusCode = code,
                     latencyMs = latency,
                     connectionStatus = ApiFootballReadiness.classifyHttpStatus(code),
-                    rateLimitRemaining = rl.first,
-                    rateLimitLimit = rl.second,
-                    message = "HTTP $code from API-Football status endpoint."
+                    message = "Backend fixture endpoint returned HTTP $code."
                 )
             }
-            parseStatusResponse(body, code, latency, rl.first, rl.second)
+            val payload = JSONObject(body)
+            val count = payload.optInt("count", payload.optJSONArray("response")?.length() ?: 0)
+            val sources = payload.optJSONObject("sources")
+            val sourceNames = sources?.keys()?.asSequence()?.filter { !it.endsWith("_error") }?.toList().orEmpty()
+            ApiFootballStatusResult(
+                isSuccess = true,
+                statusCode = code,
+                latencyMs = latency,
+                connectionStatus = ApiConnectionStatus.CONNECTED,
+                planName = if (sourceNames.isEmpty()) "Backend fixture service" else sourceNames.joinToString(", "),
+                message = "Backend connected. Fixture endpoint reachable; $count fixtures returned."
+            )
         } catch (e: Exception) {
             val latency = (System.currentTimeMillis() - start).toInt()
             val safeMsg = redactBoth(
