@@ -70,6 +70,52 @@ fun PredictionCentreScreen(
                 }
             }
         }
+        item {
+            Text("Existing local predictions (${allPredictions.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        }
+        if (allPredictions.isEmpty()) {
+            item {
+                Text(
+                    "No local reference predictions match '${state.selectedMarketFilter}'. Backend-generated predictions are shown separately above.",
+                    color = MaterialTheme.colorScheme.outline
+                )
+            }
+        } else {
+            items(allPredictions, key = { "${it.first.id}::${it.second.marketName}::${it.second.selection}" }) { (fixture, pred, comp) ->
+                val isSelected = selectedKeys.contains("${fixture.id}::${pred.marketName}::${pred.selection}")
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                ) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(comp, fontSize = 10.sp, color = MaterialTheme.colorScheme.primary)
+                            Text(pred.marketName, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("${fixture.homeTeam.name} vs ${fixture.awayTeam.name}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                Text("Selection: ${pred.selection}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text("${(pred.probability * 100).toInt()}%", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                                Text("Fair odds: ${pred.oddsDecimal}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+                            }
+                            IconButton(
+                                onClick = { onToggleSelection(fixture, pred) },
+                                modifier = Modifier.testTag("pred_basket_toggle_${fixture.id}_${pred.marketName}_${pred.selection}")
+                            ) {
+                                Icon(
+                                    imageVector = if (isSelected) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                                    contentDescription = if (isSelected) "Remove from basket" else "Add to basket",
+                                    tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
         if (providerFixtures.isNotEmpty()) {
         item {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
@@ -121,52 +167,6 @@ fun PredictionCentreScreen(
         if (providerFixtures.isEmpty()) {
             item {
                 Text("No public fixtures are loaded. Open Fixture Centre and use Refresh Public Fixtures to retry the central feed.", color = MaterialTheme.colorScheme.outline)
-            }
-        }
-        item {
-            Text("Existing local predictions (${allPredictions.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        }
-        if (allPredictions.isEmpty()) {
-            item {
-                Text(
-                    "No local reference predictions match '${state.selectedMarketFilter}'. Backend-generated predictions are shown separately above.",
-                    color = MaterialTheme.colorScheme.outline
-                )
-            }
-        } else {
-            items(allPredictions, key = { "${it.first.id}::${it.second.marketName}::${it.second.selection}" }) { (fixture, pred, comp) ->
-                val isSelected = selectedKeys.contains("${fixture.id}::${pred.marketName}::${pred.selection}")
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                ) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text(comp, fontSize = 10.sp, color = MaterialTheme.colorScheme.primary)
-                            Text(pred.marketName, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                        }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text("${fixture.homeTeam.name} vs ${fixture.awayTeam.name}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                Text("Selection: ${pred.selection}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
-                            }
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text("${(pred.probability * 100).toInt()}%", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                                Text("Fair odds: ${pred.oddsDecimal}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
-                            }
-                            IconButton(
-                                onClick = { onToggleSelection(fixture, pred) },
-                                modifier = Modifier.testTag("pred_basket_toggle_${fixture.id}_${pred.marketName}_${pred.selection}")
-                            ) {
-                                Icon(
-                                    imageVector = if (isSelected) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
-                                    contentDescription = if (isSelected) "Remove from basket" else "Add to basket",
-                                    tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
-                                )
-                            }
-                        }
-                    }
-                }
             }
         }
     }
