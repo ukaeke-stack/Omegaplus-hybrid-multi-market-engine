@@ -18,21 +18,14 @@ import org.robolectric.annotation.Config
 class OmegaWorkerTest {
 
     @Test
-    fun testOmegaSyncWorkerLogsSkippedHonestlyWhenUnconfigured() = runBlocking {
+    fun testOmegaSyncWorkerHasCentralBackendWithoutUserConfiguration() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val store = SecureCredentialStore(context)
         store.removeApiKey(SecureCredentialStore.PROVIDER_API_FOOTBALL)
         store.saveBackendProxyUrl("")
 
-        val success = OmegaSyncWorker.performSynchronization(context)
-        assertTrue("performSynchronization must return true when gracefully skipped", success)
+        assertEquals(SecureCredentialStore.DEFAULT_BACKEND_BASE_URL, store.getBackendProxyUrl())
+        assertTrue("New installs must have an HTTPS public fixture endpoint", store.getBackendProxyUrl().orEmpty().startsWith("https://"))
 
-        val database = OmegaDatabase.getDatabase(context)
-        val logs = database.omegaDao().getAllAuditLogs().first()
-        val syncLog = logs.firstOrNull { it.id.startsWith("sync-unconf-") }
-
-        assertNotNull("Worker must write its own unconfigured-sync audit record", syncLog)
-        assertTrue("Sync audit category must be identifiable", syncLog!!.category.contains("Sync"))
-        assertEquals("Unconfigured sync must be recorded as skipped", "Skipped", syncLog.status)
     }
 }
