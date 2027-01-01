@@ -47,6 +47,7 @@ class MainActivity : ComponentActivity() {
 
         viewModel.syncBackgroundWorkersWithPreference()
         viewModel.testApiFootballConnection()
+        viewModel.syncEnabledCompetitions()
 
         setContent {
             MyApplicationTheme {
