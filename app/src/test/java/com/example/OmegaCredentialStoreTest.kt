@@ -47,6 +47,6 @@ class OmegaCredentialStoreTest {
         assertTrue("HTTPS proxy URL must be accepted", store.saveBackendProxyUrl("https://secure.example.com/"))
         assertEquals("https://secure.example.com", store.getBackendProxyUrl())
         assertTrue(store.saveBackendProxyUrl(""))
-        assertNull(store.getBackendProxyUrl())
+        assertEquals(SecureCredentialStore.DEFAULT_BACKEND_BASE_URL, store.getBackendProxyUrl())
     }
 }
