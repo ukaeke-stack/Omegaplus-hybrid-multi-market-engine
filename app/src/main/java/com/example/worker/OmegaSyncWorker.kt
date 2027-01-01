@@ -100,9 +100,9 @@ class OmegaSyncWorker(
                 var latestLimit: Int? = existingState?.rateLimitLimit
                 val errors = mutableListOf<String>()
 
-                if (enabledCompetitions.isEmpty()) {
-                    // No paid-provider league catalogue is available on a no-key setup.
-                    // Ask the backend for its supported public fixture catalogue in one request.
+                {
+                    // Always fetch the global no-key live/recent feed. This is independent
+                    // of the user's competition filters and keeps SportScore live matches visible.
                     val result = client.fetchFixtures(
                         apiKey = null,
                         proxyBaseUrl = proxyUrl,
