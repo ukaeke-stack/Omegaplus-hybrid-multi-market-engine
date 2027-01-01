@@ -106,7 +106,7 @@ class OmegaFunctionalVerificationTest {
 
         // Provider and backend setup are centrally managed and no longer appear in the user app.
         vm.executeNaturalLanguageCommand("Configure API-Football")
-        awaitCondition { !vm.uiState.value.isCommandExecuting }
+        awaitCondition { vm.uiState.value.commandHistory.any { it.commandText == "Configure API-Football" } }
         assertFalse(vm.uiState.value.showCommandCentreConfigPanel)
 
         // Standard analysis command persists to Room command history
