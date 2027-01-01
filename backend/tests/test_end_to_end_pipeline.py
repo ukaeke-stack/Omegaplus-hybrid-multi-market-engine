@@ -567,16 +567,27 @@ class TestEndToEndPipeline(unittest.TestCase):
             # Reject invalid token
             bad = self.client.post("/api/v1/admin/scheduler/tick", headers={"Authorization": "Bearer wrong", "X-Forwarded-Proto": "https"})
             self.assertEqual(bad.status_code, 403)
-            # Single job sync_fixtures without API key -> honest SKIPPED
-            sync_r = self.client.post("/api/v1/admin/scheduler/tick?job=sync_fixtures", headers=sched_headers)
-            self.assertEqual(sync_r.status_code, 200)
-            self.assertEqual(sync_r.json()["status"], "SKIPPED")
-            # Full cycle runs cleanly and skips unconfigured live steps
-            full_r = self.client.post("/api/v1/admin/scheduler/tick", headers=sched_headers)
+            async def _empty_public_fallback(**kwargs):
+                return {
+                    "response": [],
+                    "paging": {"current": 1, "total": 1},
+                    "errors": {},
+                    "sources": {
+                        "OpenLigaDB": {"status": "no_matching_fixtures", "count": 0},
+                        "OpenFootball": {"status": "no_matching_fixtures", "count": 0},
+                    },
+                }
+
+            # Without API-Football, scheduled sync attempts public fixture sources.
+            with patch.object(main_mod, "fetch_public_fixtures", side_effect=_empty_public_fallback):
+                sync_r = self.client.post("/api/v1/admin/scheduler/tick?job=sync_fixtures", headers=sched_headers)
+                self.assertEqual(sync_r.status_code, 200)
+                self.assertEqual(sync_r.json()["status"], "WARNING")
+                full_r = self.client.post("/api/v1/admin/scheduler/tick", headers=sched_headers)
             self.assertEqual(full_r.status_code, 200)
             results = full_r.json()["results"]
             self.assertEqual(results["provider_health"]["status"], "SKIPPED")
-            self.assertEqual(results["sync_fixtures"]["status"], "SKIPPED")
+            self.assertEqual(results["sync_fixtures"]["status"], "WARNING")
             self.assertEqual(results["generate_predictions"]["status"], "SKIPPED")
             self.assertEqual(results["settle"]["status"], "COMPLETED")
             self.assertEqual(results["evaluate_retrain"]["status"], "INSUFFICIENT_DATA")
