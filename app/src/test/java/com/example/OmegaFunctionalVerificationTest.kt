@@ -87,7 +87,7 @@ class OmegaFunctionalVerificationTest {
     }
 
     @Test
-    fun commandCentre_executesNlAndOpensIsolatedApiFootballPanel() {
+    fun commandCentre_executesNlWithoutExposingProviderConfiguration() {
         val app = appContext()
         val vm = OmegaViewModel(app)
 
@@ -104,18 +104,12 @@ class OmegaFunctionalVerificationTest {
             }
         }
 
-        // 1. Secret intent opens dedicated panel and must NOT persist to Room command history
-        val initialHistorySize = vm.uiState.value.commandHistory.size
+        // Provider and backend setup are centrally managed and no longer appear in the user app.
         vm.executeNaturalLanguageCommand("Configure API-Football")
-        awaitCondition { vm.uiState.value.showCommandCentreConfigPanel }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("cc_api_football_config_panel").assertIsDisplayed()
-        assertEquals(initialHistorySize, vm.uiState.value.commandHistory.size)
+        awaitCondition { vm.uiState.value.commandHistory.any { it.commandText == "Configure API-Football" } }
+        assertFalse(vm.uiState.value.showCommandCentreConfigPanel)
 
-        vm.dismissCommandCentreConfigPanel()
-        awaitCondition { !vm.uiState.value.showCommandCentreConfigPanel }
-
-        // 2. Standard analysis command persists to Room command history
+        // Standard analysis command persists to Room command history
         vm.executeNaturalLanguageCommand("Analyse Over 2.5 games in Premier League")
         awaitCondition {
             vm.uiState.value.commandHistory.any {
@@ -415,7 +409,7 @@ class OmegaFunctionalVerificationTest {
     }
 
     @Test
-    fun adminConsole_displaysAllFiveSportyBetIntegrationStatuses() {
+    fun adminConsole_displaysCentralBackendAccessAndSportyBetStatuses() {
         val app = appContext()
         val store = SecureCredentialStore(app)
         store.saveBackendProxyUrl("")
@@ -433,13 +427,7 @@ class OmegaFunctionalVerificationTest {
             }
         }
 
-        // 1. Not configured
-        vm.refreshSportyBetStatus()
-        awaitCondition { !vm.uiState.value.isCheckingSportybet && vm.uiState.value.sportybetAdminStatus == "Not configured" }
-        composeRule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("admin_sportybet_status_card"))
-        composeRule.onNodeWithText("Not configured").assertIsDisplayed()
-
-        // Configure HTTPS backend for live-like state assertions
+        // The public fixture service URL is built in; protected operations still require authorization.
         store.saveBackendProxyUrl("https://backend.omega.test")
         store.saveBackendAuthToken("omega-test-token")
 
@@ -463,6 +451,7 @@ class OmegaFunctionalVerificationTest {
         // 2. Authentication required
         mockStatus(401, """{"detail":"Invalid bearer token"}""")
         awaitCondition { !vm.uiState.value.isCheckingSportybet && vm.uiState.value.sportybetAdminStatus == "Authentication required" }
+        composeRule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("admin_sportybet_status_card"))
         composeRule.onNodeWithText("Authentication required").assertIsDisplayed()
 
         // 3. Access restricted

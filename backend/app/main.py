@@ -492,23 +492,19 @@ async def af_countries():
     return {"count": len(items), "rate_limit_remaining": rem, "rate_limit_limit": lim, "countries": items}
 
 
-@app.get("/api/v1/providers/api-football/leagues", dependencies=[Depends(require_https), Depends(require_auth)])
+@app.get("/api/v1/providers/api-football/leagues", dependencies=[Depends(require_https)])
 async def af_leagues(country: Optional[str] = None, season: Optional[int] = None):
-    raw_key = vault.get_decrypted_key()
+    # Public discovery must not spend the backend's optional paid-provider quota.
+    # API-Football discovery remains a separate authenticated admin workflow.
+    items = public_competitions(season)
     rem = lim = None
-    if raw_key:
-        try:
-            data, rem, lim = await _fetch_api_football_json("leagues", {"country": country, "season": season})
-            items = data.get("response") or []
-        except HTTPException:
-            items = public_competitions(season)
-    else:
-        items = public_competitions(season)
     if country:
         items = [
             item for item in items
             if country.lower() in ((item.get("country") or {}).get("name") or "").lower()
         ]
+    # Persist the public competition catalogue; this is a bounded registry update,
+    # not access to the paid provider or a user credential.
     for item in items:
         lg = item.get("league") or {}
         ct = item.get("country") or {}
@@ -517,11 +513,10 @@ async def af_leagues(country: Optional[str] = None, season: Optional[int] = None
         if lid and name:
             cname = (ct.get("name") or "International").strip()
             seasons = item.get("seasons") or []
-            cur_season = next((str(s["year"]) for s in seasons if s.get("current")), str(seasons[-1]["year"]) if seasons else "")
-            provider = item.get("_source") or "API-Football v3"
+            cur_season = next((str(x["year"]) for x in seasons if x.get("current")), str(seasons[-1]["year"]) if seasons else "")
             db.upsert_competition(
-                comp_id=f"public-{lid}" if provider == "Public Fixture Sources" else f"af-{lid}",
-                provider=provider,
+                comp_id=f"public-{lid}",
+                provider="Public Fixture Sources",
                 provider_league_id=str(lid),
                 canonical_key=f"{cname.lower()}_{name.lower()}".replace(" ", "_"),
                 name=name,
@@ -558,7 +553,7 @@ async def af_teams(league: str, season: str):
     return {"count": len(items), "rate_limit_remaining": rem, "rate_limit_limit": lim, "teams": items}
 
 
-@app.get("/api/v1/providers/api-football/fixtures", dependencies=[Depends(require_https), Depends(require_auth)])
+@app.get("/api/v1/providers/api-football/fixtures", dependencies=[Depends(require_https)])
 async def af_fixtures(
     league: Optional[str] = None,
     season: Optional[str] = None,
@@ -566,9 +561,15 @@ async def af_fixtures(
     from_date: Optional[str] = Query(default=None, alias="from"),
     to_date: Optional[str] = Query(default=None, alias="to"),
     page: int = Query(default=1, ge=1),
-    ingest: bool = True,
+    ingest: bool = False,
+    authorization: Optional[str] = Header(default=None),
 ):
-    raw_key = vault.get_decrypted_key()
+    if ingest:
+        require_auth(authorization)
+    # Public fixture reads use no-key sources by default. Optional paid API-Football
+    # access is opt-in at the server environment level to protect its quota.
+    use_paid_provider = ingest or os.environ.get("OMEGA_PUBLIC_API_FOOTBALL_ENABLED", "false").lower() == "true"
+    raw_key = vault.get_decrypted_key() if use_paid_provider else None
     public_sources = None
     rem = lim = None
     if raw_key:
@@ -1286,6 +1287,7 @@ async def _execute_admin_job(job_name: str) -> dict[str, Any]:
                         league=str(comp["provider_league_id"]) if comp.get("provider_league_id") else None,
                         season=str(comp["season"]) if comp.get("season") else None,
                         date=None, from_date=None, to_date=None, page=1, ingest=True,
+                        authorization=f"Bearer {os.environ.get('OMEGA_BACKEND_TOKEN', '') or os.environ.get('OMEGA_SCHEDULER_TOKEN', '')}",
                     )
                     retrieved_total += int(fallback.get("count") or 0)
                     report = fallback.get("ingestion_report") or {}

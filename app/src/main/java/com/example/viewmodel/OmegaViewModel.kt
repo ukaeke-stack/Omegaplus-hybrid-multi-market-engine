@@ -69,13 +69,13 @@ data class OmegaUiState(
     val brierScoreAverage: Double? = null,
     val isCommandExecuting: Boolean = false,
     // API-Football readiness & credential state
-    val showApiKeySetupNotification: Boolean = true,
+    val showApiKeySetupNotification: Boolean = false,
     val apiKeyNotificationTitle: String = ApiFootballReadiness.NOTIFICATION_TITLE,
     val apiKeyNotificationBody: String = ApiFootballReadiness.NOTIFICATION_BODY,
     val apiKeySetupInstructions: String = ApiFootballReadiness.SETUP_INSTRUCTIONS,
     val hasApiFootballKey: Boolean = false,
     val maskedApiFootballKey: String = "",
-    val apiFootballStatus: String = ApiConnectionStatus.NOT_CONFIGURED.label,
+    val apiFootballStatus: String = "Connecting to public fixture sources...",
     val apiFootballLastSuccess: String = "",
     val apiFootballPlan: String = "",
     val apiFootballRateLimitRemaining: Int? = null,
@@ -84,7 +84,7 @@ data class OmegaUiState(
     val isTestingApiFootball: Boolean = false,
     // Backend ML proxy & credential vault state
     val backendBaseUrl: String = "",
-    val backendStatus: String = "Not Deployed / Not Configured",
+    val backendStatus: String = "Connecting to public fixture service...",
     val backendVersion: String = "",
     val backendReachable: Boolean = false,
     val backendProviderConfigured: Boolean = false,
@@ -699,60 +699,40 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
                 it.copy(isTestingApiFootball = true, apiFootballStatus = ApiConnectionStatus.TESTING.label)
             }
             val proxyUrl = credentialStore.getBackendProxyUrl()
-            val proxyToken = credentialStore.getBackendAuthToken()
+            val result = apiFootballClient.testStatus(
+                apiKey = null,
+                proxyBaseUrl = proxyUrl,
+                proxyBearerToken = null
+            )
             val now = nowStr()
-
-            if (!proxyUrl.isNullOrBlank()) {
-                val backendRes = backendClient.testAdminApiFootballConnection(proxyUrl, proxyToken)
-                dao.upsertProviderState(
-                    ProviderStateEntity(
-                        providerName = OmegaSyncWorker.PROVIDER_API_FOOTBALL,
-                        status = backendRes.statusLabel,
-                        lastSuccessTimestamp = if (backendRes.testPassed) now else _uiState.value.apiFootballLastSuccess,
-                        lastError = if (backendRes.testPassed) "" else backendRes.message,
-                        requestCount = (_providerStates.value.find { it.providerName == OmegaSyncWorker.PROVIDER_API_FOOTBALL }?.requestCount ?: 0) + 1,
-                        rateLimitRemaining = backendRes.rateLimitRemaining,
-                        rateLimitLimit = backendRes.rateLimitLimit,
-                        subscriptionPlan = backendRes.planName.orEmpty(),
-                        competitionsCount = dao.getCompetitionCount(),
-                        fixturesCount = dao.getLiveFixtureCount(),
-                        isPaused = _providerStates.value.find { it.providerName == OmegaSyncWorker.PROVIDER_API_FOOTBALL }?.isPaused ?: false
-                    )
+            val statusText = if (result.isSuccess) "Connected (Public Sources)" else "Unavailable (${result.statusCode})"
+            dao.upsertProviderState(
+                ProviderStateEntity(
+                    providerName = OmegaSyncWorker.PROVIDER_API_FOOTBALL,
+                    status = statusText,
+                    lastSuccessTimestamp = if (result.isSuccess) now else _uiState.value.apiFootballLastSuccess,
+                    lastError = if (result.isSuccess) "" else result.message,
+                    requestCount = (_providerStates.value.find { it.providerName == OmegaSyncWorker.PROVIDER_API_FOOTBALL }?.requestCount ?: 0) + 1,
+                    rateLimitRemaining = result.rateLimitRemaining,
+                    rateLimitLimit = result.rateLimitLimit,
+                    subscriptionPlan = result.planName.orEmpty(),
+                    competitionsCount = dao.getCompetitionCount(),
+                    fixturesCount = dao.getLiveFixtureCount(),
+                    isPaused = _providerStates.value.find { it.providerName == OmegaSyncWorker.PROVIDER_API_FOOTBALL }?.isPaused ?: false
                 )
-                dao.insertAuditLog(
-                    AuditLogEntity(
-                        id = "af-test-${System.currentTimeMillis()}",
-                        timestamp = now,
-                        category = "Provider Diagnostic",
-                        action = "Backend API-Football test: ${backendRes.message}",
-                        operator = "admin_user",
-                        status = backendRes.statusLabel
-                    )
-                )
-                _uiState.update {
-                    it.copy(
-                        isTestingApiFootball = false,
-                        backendReachable = backendRes.backendReachable,
-                        backendProviderConfigured = backendRes.isConfigured,
-                        apiFootballStatus = backendRes.statusLabel,
-                        apiFootballLastSuccess = backendRes.lastSuccess ?: if (backendRes.testPassed) now else it.apiFootballLastSuccess,
-                        apiFootballPlan = backendRes.planName ?: it.apiFootballPlan,
-                        apiFootballRateLimitRemaining = backendRes.rateLimitRemaining,
-                        apiFootballRateLimitLimit = backendRes.rateLimitLimit,
-                        apiFootballLastMessage = backendRes.message,
-                        backendConfigPanelMessage = backendRes.message
-                    )
-                }
-                return@launch
-            }
-
+            )
             _uiState.update {
                 it.copy(
                     isTestingApiFootball = false,
-                    backendReachable = false,
-                    apiFootballStatus = "Backend Unavailable",
-                    apiFootballLastMessage = BackendMlClient.BACKEND_UNAVAILABLE_MESSAGE,
-                    backendConfigPanelMessage = BackendMlClient.BACKEND_UNAVAILABLE_MESSAGE
+                    backendReachable = result.isSuccess,
+                    backendProviderConfigured = false,
+                    backendStatus = if (result.isSuccess) "Connected — Public Fixture Service" else result.message,
+                    apiFootballStatus = statusText,
+                    apiFootballLastSuccess = if (result.isSuccess) now else it.apiFootballLastSuccess,
+                    apiFootballPlan = result.planName.orEmpty(),
+                    apiFootballLastMessage = result.message,
+                    backendConfigPanelMessage = result.message,
+                    showApiKeySetupNotification = false
                 )
             }
         }
@@ -1054,22 +1034,6 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun executeNaturalLanguageCommand(commandText: String) {
         if (commandText.isBlank()) return
-        // Intercept API-Football credential setup intent locally WITHOUT calling any AI/LLM
-        // and WITHOUT persisting the command text into Room command history.
-        if (com.example.intelligence.OmegaCommandParser.isApiFootballConfigIntent(commandText)) {
-            _uiState.update {
-                it.copy(
-                    showCommandCentreConfigPanel = true,
-                    backendConfigPanelMessage = if (it.backendBaseUrl.isBlank()) {
-                        BackendMlClient.BACKEND_UNAVAILABLE_MESSAGE
-                    } else {
-                        "Checking authenticated HTTPS backend status..."
-                    }
-                )
-            }
-            refreshBackendProviderStatus()
-            return
-        }
         viewModelScope.launch {
             _uiState.update { it.copy(isCommandExecuting = true) }
             val parsedResult = com.example.intelligence.OmegaCommandParser.parseAndExecute(commandText, _uiState.value.fixtures)

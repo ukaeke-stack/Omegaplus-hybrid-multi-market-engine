@@ -21,6 +21,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -45,9 +46,12 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         viewModel.syncBackgroundWorkersWithPreference()
+        viewModel.testApiFootballConnection()
+        viewModel.syncEnabledCompetitions()
 
         setContent {
             MyApplicationTheme {
+                val uriHandler = LocalUriHandler.current
                 val navController = rememberNavController()
                 val uiState by viewModel.uiState.collectAsState()
                 val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -69,7 +73,6 @@ class MainActivity : ComponentActivity() {
                     Screen.CompetitionDiscovery,
                     Screen.HistoricalImport,
                     Screen.Admin,
-                    Screen.ApiFootballConfig,
                     Screen.Settings
                 )
 
@@ -142,15 +145,6 @@ class MainActivity : ComponentActivity() {
                                         NavigationDrawerItem(
                                             icon = { Icon(screen.icon, contentDescription = screen.title) },
                                             label = { Text(screen.title) },
-                                            badge = if (uiState.showApiKeySetupNotification &&
-                                                (screen == Screen.ApiFootballConfig || screen == Screen.Settings)
-                                            ) {
-                                                {
-                                                    Badge(containerColor = MaterialTheme.colorScheme.error) {
-                                                        Text("!", fontSize = 10.sp, color = MaterialTheme.colorScheme.onError)
-                                                    }
-                                                }
-                                            } else null,
                                             selected = currentRoute == screen.route,
                                             onClick = {
                                                 scope.launch { drawerState.close() }
@@ -172,6 +166,18 @@ class MainActivity : ComponentActivity() {
                 ) {
                     Scaffold(
                         modifier = Modifier.fillMaxSize(),
+                        bottomBar = {
+                            Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    TextButton(onClick = { uriHandler.openUri("https://sportscore.com/") }) {
+                                        Text("Powered by SportScore", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
+                        },
                         topBar = {
                             if (currentRoute != "match_detail/{fixtureId}") {
                                 TopAppBar(
@@ -306,8 +312,7 @@ class MainActivity : ComponentActivity() {
                                     competitions = competitions,
                                     onDiscoverLeagues = { viewModel.discoverApiFootballLeagues(it) },
                                     onToggleCompetition = { id, enabled -> viewModel.toggleCompetitionSync(id, enabled) },
-                                    onSyncEnabled = { viewModel.syncEnabledCompetitions() },
-                                    onNavigateToConfig = { navController.navigate(Screen.ApiFootballConfig.route) }
+                                    onSyncEnabled = { viewModel.syncEnabledCompetitions() }
                                 )
                             }
                             composable(Screen.HistoricalImport.route) {
@@ -335,18 +340,6 @@ class MainActivity : ComponentActivity() {
                                     onRefreshBackendOverview = { viewModel.refreshBackendAdminOverview() },
                                     onRunBackendJob = { job -> viewModel.runBackendAdminJob(job) },
                                     onRefreshSportyBetStatus = { viewModel.refreshSportyBetStatus() }
-                                )
-                            }
-                            composable(Screen.ApiFootballConfig.route) {
-                                ApiFootballConfigScreen(
-                                    state = uiState,
-                                    onSaveApiKeyToBackend = { viewModel.saveApiFootballKeyToBackend(it) },
-                                    onRemoveBackendApiKey = { viewModel.removeBackendApiFootballKey() },
-                                    onTestConnection = { viewModel.testApiFootballConnection() },
-                                    onSaveBackendProxy = { url, token -> viewModel.saveBackendProxyConfig(url, token) },
-                                    onTestBackendHealth = { viewModel.testBackendHealth() },
-                                    onMigrateLegacyLocalKey = { viewModel.migrateLegacyLocalKeyToBackend() },
-                                    onRemoveLegacyLocalKey = { viewModel.removeLegacyLocalApiKey() }
                                 )
                             }
                             composable(Screen.Settings.route) {

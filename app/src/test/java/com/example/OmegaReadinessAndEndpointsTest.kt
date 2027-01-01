@@ -17,7 +17,7 @@ import org.robolectric.annotation.Config
 class OmegaReadinessAndEndpointsTest {
 
     @Test
-    fun testReadinessNotifiesWhenUnconfiguredAndStopsOnceConfigured() {
+    fun testReadinessUsesCentralBackendAndNeverPromptsForUserCredentials() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val store = SecureCredentialStore(context)
         store.removeApiKey(SecureCredentialStore.PROVIDER_API_FOOTBALL)
@@ -29,15 +29,13 @@ class OmegaReadinessAndEndpointsTest {
         assertTrue(before.apiClientConfigured)
         assertTrue(before.requiredEndpointsReady)
         assertTrue(before.safeStorageVerified)
-        assertFalse(before.hasConfiguredCredentialOrProxy)
-        assertTrue("Must notify user when ready & unconfigured", before.shouldNotifyUserForKey)
-        assertEquals(ApiFootballReadiness.NOTIFICATION_TITLE, before.notificationTitle)
-        assertTrue(before.setupInstructions.contains("Configure API Key"))
+        assertTrue("New installs receive the central HTTPS backend URL", before.hasConfiguredCredentialOrProxy)
+        assertFalse("The user app must never prompt for provider credentials", before.shouldNotifyUserForKey)
 
         assertTrue(store.saveBackendProxyUrl("https://omega-backend.example.com"))
         val after = ApiFootballReadiness.evaluate(context)
         assertTrue(after.hasConfiguredCredentialOrProxy)
-        assertFalse("Notification must hide once HTTPS backend proxy is configured", after.shouldNotifyUserForKey)
+        assertFalse("No provider configuration prompt is shown", after.shouldNotifyUserForKey)
 
         store.saveBackendProxyUrl("")
     }

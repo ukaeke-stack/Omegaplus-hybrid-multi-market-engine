@@ -35,7 +35,7 @@ fun SettingsScreen(
     ) {
         item {
             Text("User & System Settings", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Text("Configure data providers, historical imports, backend ML service, and app preferences.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.outline)
+            Text("Manage app preferences, competition coverage, and historical data.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.outline)
         }
 
         // Data Providers Section
@@ -49,16 +49,6 @@ fun SettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text("Data Providers", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-
-                    SettingsNavRow(
-                        icon = Icons.Default.Key,
-                        title = "API-Football → Configure API Key",
-                        subtitle = if (state.hasApiFootballKey) "Stored (${state.maskedApiFootballKey}) • ${state.apiFootballStatus}" else "Action required • Tap to configure backend vault",
-                        showAlertBadge = state.showApiKeySetupNotification,
-                        onClick = { onNavigate("api_football_config") }
-                    )
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                     SettingsNavRow(
                         icon = Icons.Default.Public,
@@ -92,7 +82,7 @@ fun SettingsScreen(
                     Text("Backend ML Service", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text("Status: ${state.backendStatus}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                     Text(
-                        "On-device Poisson/Dixon-Coles inference runs locally. Connect your authenticated HTTPS Cloud Run backend for server-side training and Secret Manager-backed API-Football access.",
+                        "Fixture data is served through the centrally managed OMEGAPLUS data service. Provider credentials and service configuration are never entered in the user app.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.outline
                     )

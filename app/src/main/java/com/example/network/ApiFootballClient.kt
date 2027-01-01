@@ -105,19 +105,19 @@ class ApiFootballClient(
     }
 
     private fun buildUrl(path: String, query: Map<String, String> = emptyMap(), proxyBaseUrl: String? = null): String {
-        val cleanProxy = proxyBaseUrl?.trim()?.trimEnd('/')
+        val cleanProxy = (proxyBaseUrl?.trim()?.takeIf { it.isNotBlank() } ?: SecureCredentialStore.DEFAULT_BACKEND_BASE_URL).trimEnd('/')
         if (cleanProxy.isNullOrBlank() || !cleanProxy.startsWith("https://", ignoreCase = true)) {
             throw SecurityException(
-                "Backend HTTPS proxy URL is required. Android never calls API-Football directly."
+                "Central HTTPS fixture service is unavailable. Android never calls API-Football directly."
             )
         }
         // Fixture requests use the typed backend adapter so every provider response
         // is ingested into the canonical truth engine before Android receives it.
         // The adapter preserves API-Football's response/paging envelope for this parser.
-        val route = if (path == "/fixtures") {
-            "$cleanProxy/api/v1/providers/api-football/fixtures"
-        } else {
-            "$cleanProxy/api/v1/proxy$path"
+        val route = when (path) {
+            "/fixtures" -> "$cleanProxy/api/v1/providers/api-football/fixtures"
+            "/leagues" -> "$cleanProxy/api/v1/providers/api-football/leagues"
+            else -> "$cleanProxy/api/v1/proxy$path"
         }
         val sb = StringBuilder(route)
         if (query.isNotEmpty()) {
@@ -184,13 +184,13 @@ class ApiFootballClient(
                 statusCode = 400,
                 latencyMs = 0,
                 connectionStatus = ApiConnectionStatus.NOT_CONFIGURED,
-                message = "Authenticated HTTPS backend proxy URL required. Android never calls API-Football directly."
+                message = "Central HTTPS fixture service is required. Android never calls API-Football directly."
             )
         }
 
         val start = System.currentTimeMillis()
         try {
-            // Test the authenticated fixture route, not /proxy/status. The latter
+            // Test the public fixture route, not /proxy/status. The latter
             // requires an API-Football credential and incorrectly reports a healthy
             // public-source backend as unavailable on no-key deployments.
             val url = buildUrl("/fixtures", mapOf("ingest" to "false"), proxyBaseUrl)
@@ -215,7 +215,7 @@ class ApiFootballClient(
                 latencyMs = latency,
                 connectionStatus = ApiConnectionStatus.CONNECTED,
                 planName = if (sourceNames.isEmpty()) "Backend fixture service" else sourceNames.joinToString(", "),
-                message = "Backend connected. Fixture endpoint reachable; $count fixtures returned."
+                message = "Public fixture service reachable; $count fixtures returned."
             )
         } catch (e: Exception) {
             val latency = (System.currentTimeMillis() - start).toInt()
@@ -382,6 +382,8 @@ class ApiFootballClient(
         if (page > 1) query["page"] = page.toString()
 
         try {
+            // Public read-only fixture feed: no per-user token and no write-side ingestion.
+            query["ingest"] = "false"
             val url = buildUrl("/fixtures", query, proxyBaseUrl)
             val (code, body, rl) = executeGetWithRetry(url, apiKey, proxyBearerToken)
             if (code !in 200..299 || body.isNullOrBlank()) {

@@ -66,7 +66,7 @@ class OmegaSyncWorker(
                             providerName = PROVIDER_API_FOOTBALL,
                             status = "Not Configured",
                             lastSuccessTimestamp = existingState?.lastSuccessTimestamp.orEmpty(),
-                            lastError = "No authenticated HTTPS backend proxy configured.",
+                            lastError = "Central public fixture service is not reachable.",
                             requestCount = existingState?.requestCount ?: 0,
                             rateLimitRemaining = null,
                             rateLimitLimit = null,
@@ -81,7 +81,7 @@ class OmegaSyncWorker(
                             id = "sync-unconf-$nowMillis",
                             timestamp = nowFormatted,
                             category = "WorkManager Sync",
-                            action = "Background sync completed with no external calls (API-Football credentials not configured).",
+                            action = "Background sync skipped because the central fixture service URL is unavailable.",
                             operator = "workmanager_scheduler",
                             status = "Skipped"
                         )
@@ -100,9 +100,8 @@ class OmegaSyncWorker(
                 var latestLimit: Int? = existingState?.rateLimitLimit
                 val errors = mutableListOf<String>()
 
-                if (enabledCompetitions.isEmpty()) {
-                    // No paid-provider league catalogue is available on a no-key setup.
-                    // Ask the backend for its supported public fixture catalogue in one request.
+                // Always fetch the global no-key live/recent feed. This is independent
+                    // of the user's competition filters and keeps SportScore live matches visible.
                     val result = client.fetchFixtures(
                         apiKey = null,
                         proxyBaseUrl = proxyUrl,
@@ -126,7 +125,6 @@ class OmegaSyncWorker(
                         dao.insertFixtures(result.items)
                         syncedFixtures += result.items.size
                     }
-                }
 
                 for (comp in enabledCompetitions) {
                     var currentPage = 1

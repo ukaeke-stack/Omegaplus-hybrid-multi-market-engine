@@ -35,9 +35,9 @@ Keep this encryption key private and stable: changing it makes previously encryp
 
 ## No-key public fixture fallback
 
-The authenticated `GET /api/v1/providers/api-football/fixtures` route uses API-Football when its server-side credential is available. If the key is absent or the API-Football request fails, it falls back to:
+The read-only `GET /api/v1/providers/api-football/fixtures` route is public over HTTPS and requires no user URL, token, or provider key. It uses no-key sources by default: SportScore for live/recent matches, OpenLigaDB for community-maintained fixtures/results, and OpenFootball as a date-only schedule supplement. The optional API-Football source is disabled for public traffic unless `OMEGA_PUBLIC_API_FOOTBALL_ENABLED=true` is set server-side. Canonical ingestion requires the backend bearer token (`ingest=true`).
 
-- **OpenLigaDB** for community-maintained fixtures, exact kickoff times and results where supplied. Coverage is league-dependent; it is not a worldwide live-data guarantee. Polling is cached for four minutes to reduce load.
+- **OpenLigaDB** for community-maintained fixtures, exact kickoff times and results where supplied. Coverage is league-dependent; it is not a worldwide live-data guarantee. Polling is cached for 60 seconds to respect live-source fair-use limits.
 - **OpenFootball football.json** as a schedule supplement for selected competitions. Its data is updated periodically (currently described by its maintainers as daily), has date-only precision, and is not a live-score feed.
 
 Both providers are normalized into the app's existing fixture response shape. The response includes a `sources` object and `data_freshness` metadata. The backend does not invent kickoff times: date-only OpenFootball fixtures remain visible to Android but are not inserted into the canonical timed-match truth store. Public fallback data is not treated as chronologically eligible model-training evidence.

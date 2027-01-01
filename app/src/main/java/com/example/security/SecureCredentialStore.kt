@@ -225,7 +225,7 @@ class SecureCredentialStore(context: Context) {
         return true
     }
 
-    fun getBackendProxyUrl(): String? = prefs.getString(KEY_BACKEND_PROXY_URL, null)
+    fun getBackendProxyUrl(): String? = prefs.getString(KEY_BACKEND_PROXY_URL, null) ?: DEFAULT_BACKEND_BASE_URL
 
     fun saveBackendAuthToken(token: String): Boolean {
         val trimmed = token.trim()
@@ -241,6 +241,7 @@ class SecureCredentialStore(context: Context) {
     companion object {
         const val PROVIDER_API_FOOTBALL = "api_football_v3"
         const val PROVIDER_BACKEND_TOKEN = "omega_backend_token"
+        const val DEFAULT_BACKEND_BASE_URL = "https://omegaplus-hybrid-backend-g57z.onrender.com"
         const val STORAGE_MODE_KEYSTORE = "Android Keystore (AES-256-GCM Local)"
         const val STORAGE_MODE_JVM_TEST = "JVM Test Store"
 

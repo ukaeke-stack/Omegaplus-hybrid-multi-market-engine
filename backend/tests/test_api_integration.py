@@ -22,7 +22,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import httpx
 from cryptography.fernet import Fernet
@@ -77,6 +77,7 @@ class TestFastApiIntegration(unittest.TestCase):
                 "CREDENTIAL_ENC_KEY": self.fernet_key,
                 "OMEGA_ALLOW_INSECURE_LOCAL": "false",
                 "OMEGA_REGISTRY_DIR": str(self.tmp_dir),
+                "OMEGA_PUBLIC_API_FOOTBALL_ENABLED": "false",
             },
             clear=False,
         )
@@ -390,7 +391,36 @@ class TestFastApiIntegration(unittest.TestCase):
             self.assertNotIn(secret_key, audit_resp.text)
 
 
+    def test_public_fixture_feed_is_anonymous_and_ingestion_stays_protected(self):
+        payload = {
+            "response": [],
+            "paging": {"current": 1, "total": 1},
+            "errors": {},
+            "sources": {"SportScore": {"status": "available", "count": 1}},
+        }
+        with patch("app.main.fetch_public_fixtures", new=AsyncMock(return_value=payload)):
+            public = self.client.get(
+                "/api/v1/providers/api-football/fixtures?ingest=false",
+                headers={"X-Forwarded-Proto": "https"},
+            )
+        self.assertEqual(public.status_code, 200)
+        self.assertIn("SportScore", public.json()["sources"])
+
+        protected = self.client.get(
+            "/api/v1/providers/api-football/fixtures?ingest=true",
+            headers={"X-Forwarded-Proto": "https"},
+        )
+        self.assertEqual(protected.status_code, 401)
+
+        leagues = self.client.get(
+            "/api/v1/providers/api-football/leagues",
+            headers={"X-Forwarded-Proto": "https"},
+        )
+        self.assertEqual(leagues.status_code, 200)
+        self.assertGreater(leagues.json()["count"], 0)
+
     def test_typed_fixture_adapter_preserves_parser_envelope_and_ingests_canonical_record(self):
+        os.environ["OMEGA_PUBLIC_API_FOOTBALL_ENABLED"] = "true"
         main_mod.vault.save_credential("af_fixture_ingestion_test_key_123456")
         provider_fixture = {
             "fixture": {
@@ -422,7 +452,7 @@ class TestFastApiIntegration(unittest.TestCase):
 
         with patch.object(main_mod.httpx, "AsyncClient", _FakeAsyncClient):
             response = self.client.get(
-                "/api/v1/providers/api-football/fixtures?league=39&season=2026",
+                "/api/v1/providers/api-football/fixtures?league=39&season=2026&ingest=true",
                 headers=self.https_headers,
             )
 

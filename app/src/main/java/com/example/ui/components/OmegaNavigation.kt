@@ -7,7 +7,6 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Schedule
@@ -34,6 +33,5 @@ sealed class Screen(val route: String, val title: String, val group: String, val
     object HistoricalImport : Screen("historical_import", "Historical Data Import", "Data Infrastructure", Icons.Default.CloudDownload)
 
     object Admin : Screen("admin", "Admin Console", "Administration", Icons.Default.Security)
-    object ApiFootballConfig : Screen("api_football_config", "API-Football Key", "Administration", Icons.Default.Key)
     object Settings : Screen("settings", "Settings", "Administration", Icons.Default.Settings)
 }

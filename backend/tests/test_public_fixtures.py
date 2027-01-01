@@ -1,5 +1,5 @@
 import unittest
-from app.public_fixtures import _window, normalize_openfootball_match, normalize_openligadb_match
+from app.public_fixtures import _window, normalize_openfootball_match, normalize_openligadb_match, normalize_sportscore_match
 
 class PublicFixtureAdapterTests(unittest.TestCase):
  def test_openliga_preserves_exact_kickoff_and_score(self):
@@ -25,6 +25,16 @@ class PublicFixtureAdapterTests(unittest.TestCase):
   item=normalize_openfootball_match({"date":"2027-01-02","team1":"Home FC","team2":"Away FC","score":[0,0]},"39","Premier League",2026)
   self.assertEqual(item["goals"],{"home":None,"away":None})
   self.assertEqual(item["fixture"]["status"]["short"],"NS")
+ def test_sportscore_preserves_live_status_score_and_exact_utc_kickoff(self):
+  item=normalize_sportscore_match({"home":"Kashima Antlers","away":"Gamba Osaka","time":"2027-01-01T04:45:00Z","status":"live","status_text":"Extra time","home_score":"0","away_score":"0","live_minute":"ET","competition":"Japanese Emperor's Cup","country":"Japan","url":"https://sportscore.com/football/match/example"})
+  self.assertEqual(item["fixture"]["date"],"2027-01-01T04:45:00Z")
+  self.assertEqual(item["fixture"]["status"]["short"],"ET")
+  self.assertEqual(item["goals"],{"home":0,"away":0})
+  self.assertEqual(item["_source"],"SportScore")
+  self.assertEqual(item["_time_precision"],"timestamp")
+ def test_sportscore_rejects_missing_timezone_and_team_names(self):
+  self.assertIsNone(normalize_sportscore_match({"home":"A","away":"B","time":"2027-01-01T04:45:00","status":"live"}))
+  self.assertIsNone(normalize_sportscore_match({"home":"","away":"B","time":"2027-01-01T04:45:00Z"}))
  def test_invalid_date_ranges_fail_closed(self):
   with self.assertRaises(ValueError): _window(None,"2027-01-10","2027-02-20")
   with self.assertRaises(ValueError): _window(None,"2027-01-10","2027-01-01")
