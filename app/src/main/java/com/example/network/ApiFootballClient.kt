@@ -711,7 +711,7 @@ class ApiFootballClient(
                         htScoreHome = htHome,
                         htScoreAway = htAway,
                         retrievedTimestamp = retrievedTimestamp,
-                        isLiveData = item.optString("_source", "API-Football v3") == "API-Football v3"
+                        isLiveData = true
                     )
                 )
             }
