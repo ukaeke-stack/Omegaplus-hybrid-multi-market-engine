@@ -1264,74 +1264,38 @@ async def _execute_admin_job(job_name: str) -> dict[str, Any]:
             return {"job_id": jid, "job_name": job_name, "status": "COMPLETED" if ok else "WARNING", "summary": msg}
 
         if job_name == "sync_fixtures":
-            raw_key = vault.get_decrypted_key()
-            if not raw_key:
-                # Use the same public fallback in scheduled sync when no paid key is configured.
-                fallback = await af_fixtures(league=None, season=None, date=None, from_date=None, to_date=None, page=1, ingest=True)
-                source_counts = {
-                    name: details.get("count", 0)
-                    for name, details in (fallback.get("sources") or {}).items()
-                    if isinstance(details, dict)
-                }
-                total = fallback.get("count", 0)
-                status = "COMPLETED" if total else "WARNING"
-                msg = (
-                    f"Public fixture sync retrieved {total} fixtures. "
-                    f"Source counts: {source_counts}. "
-                    "Date-only OpenFootball rows are excluded from canonical timed-match ingestion."
-                )
-                jid = db.record_job("sync_fixtures", status, summary=msg)
-                return {"job_id": jid, "job_name": job_name, "status": status, "summary": msg, "sources": fallback.get("sources")}
             enabled = db.list_enabled_competitions()
-            if not enabled:
-                msg = "Skipped fixture sync: no competitions are enabled (sync_enabled=TRUE) in database."
-                jid = db.record_job("sync_fixtures", "SKIPPED", summary=msg)
-                return {"job_id": jid, "job_name": job_name, "status": "SKIPPED", "summary": msg}
             ingested_total = 0
+            retrieved_total = 0
+            source_counts: dict[str, int] = {}
             errors: list[str] = []
-            for comp in enabled[:10]:
-                params = {"league": str(comp["provider_league_id"]), "season": str(comp.get("season") or "2026")}
+            targets = enabled[:10] if enabled else [{"provider_league_id": None, "season": None, "name": "all supported public competitions"}]
+            for comp in targets:
                 try:
-                    payload, _, _ = await _fetch_api_football_json("fixtures", params)
-                    raw_items = payload.get("response") or []
-                    to_ingest = []
-                    for item in raw_items:
-                        fx = item.get("fixture") or {}
-                        teams = item.get("teams") or {}
-                        goals = item.get("goals") or {}
-                        score = item.get("score") or {}
-                        ht = score.get("halftime") or {}
-                        fid = fx.get("id")
-                        if not fid:
-                            continue
-                        to_ingest.append(
-                            RawMatchInput(
-                                provider="API-Football v3",
-                                provider_match_id=str(fid),
-                                competition=str(comp.get("name") or "Unknown"),
-                                season=str(comp.get("season") or "2026"),
-                                home_team=str((teams.get("home") or {}).get("name") or "Home"),
-                                away_team=str((teams.get("away") or {}).get("name") or "Away"),
-                                match_status=str((fx.get("status") or {}).get("short") or "NS"),
-                                kickoff_timestamp=fx.get("date"),
-                                ft_home=goals.get("home"),
-                                ft_away=goals.get("away"),
-                                ht_home=ht.get("home"),
-                                ht_away=ht.get("away"),
-                                source_observation_timestamp=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                            )
-                        )
-                    if to_ingest:
-                        rep = ingest_matches(db, to_ingest)
-                        ingested_total += rep.canonical_validated
+                    fallback = await af_fixtures(
+                        league=str(comp["provider_league_id"]) if comp.get("provider_league_id") else None,
+                        season=str(comp["season"]) if comp.get("season") else None,
+                        date=None, from_date=None, to_date=None, page=1, ingest=True,
+                    )
+                    retrieved_total += int(fallback.get("count") or 0)
+                    report = fallback.get("ingestion_report") or {}
+                    ingested_total += int(report.get("canonical_validated") or 0)
+                    for name, details in (fallback.get("sources") or {}).items():
+                        if isinstance(details, dict):
+                            source_counts[name] = source_counts.get(name, 0) + int(details.get("count") or 0)
                 except HTTPException as exc:
                     errors.append(f"{comp.get('name')}: HTTP {exc.status_code}")
                 except Exception as exc:
-                    errors.append(f"{comp.get('name')}: {redact_log_text(str(exc), [raw_key])}")
-            status = "COMPLETED" if not errors else ("WARNING" if ingested_total > 0 else "ERROR")
-            msg = f"Synced {ingested_total} validated fixtures across {len(enabled[:10])} leagues." + (f" Errors: {'; '.join(errors)}" if errors else "")
+                    errors.append(f"{comp.get('name')}: {redact_log_text(str(exc))}")
+            status = "COMPLETED" if retrieved_total > 0 and not errors else ("WARNING" if retrieved_total > 0 or not errors else "ERROR")
+            msg = (
+                f"Retrieved {retrieved_total} fixtures; {ingested_total} timed canonical records accepted. "
+                f"Source counts: {source_counts}. "
+                "Date-only schedules are returned for display but excluded from canonical timed-match ingestion."
+                + (f" Errors: {'; '.join(errors)}" if errors else "")
+            )
             jid = db.record_job("sync_fixtures", status, summary=msg)
-            return {"job_id": jid, "job_name": job_name, "status": status, "summary": msg}
+            return {"job_id": jid, "job_name": job_name, "status": status, "summary": msg, "sources": source_counts}
 
         if job_name == "generate_predictions":
             champ = registry.get_champion()
