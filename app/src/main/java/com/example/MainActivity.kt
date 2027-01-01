@@ -230,6 +230,7 @@ class MainActivity : ComponentActivity() {
                                     state = uiState,
                                     onSearchQueryChanged = { viewModel.setSearchQuery(it) },
                                     onCompetitionSelected = { viewModel.setCompetitionFilter(it) },
+                                    onSyncFixtures = { viewModel.syncEnabledCompetitions() },
                                     onFixtureClick = { fixtureId ->
                                         viewModel.selectFixture(fixtureId)
                                         navController.navigate("match_detail/$fixtureId")
