@@ -1253,7 +1253,7 @@ async def _execute_admin_job(job_name: str) -> dict[str, Any]:
             raw_key = vault.get_decrypted_key()
             if not raw_key:
                 # Use the same public fallback in scheduled sync when no paid key is configured.
-                fallback = await af_fixtures(ingest=True)
+                fallback = await af_fixtures(league=None, season=None, date=None, from_date=None, to_date=None, page=1, ingest=True)
                 source_counts = {
                     name: details.get("count", 0)
                     for name, details in (fallback.get("sources") or {}).items()
