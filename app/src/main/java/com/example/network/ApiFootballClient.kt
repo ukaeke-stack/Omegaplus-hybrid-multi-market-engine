@@ -702,7 +702,7 @@ class ApiFootballClient(
                         // API-Football fixtures do not provide expected goals. Zero is an unavailable sentinel.
                         xGHome = 0.0,
                         xGAway = 0.0,
-                        providerSource = "API-Football v3",
+                        providerSource = item.optString("_source", "API-Football v3"),
                         providerFixtureId = fxId.toString(),
                         season = leagueObj.optInt("season", 0).takeIf { it > 0 }?.toString().orEmpty(),
                         country = leagueObj.optString("country", ""),
@@ -711,7 +711,7 @@ class ApiFootballClient(
                         htScoreHome = htHome,
                         htScoreAway = htAway,
                         retrievedTimestamp = retrievedTimestamp,
-                        isLiveData = true
+                        isLiveData = item.optString("_source", "API-Football v3") == "API-Football v3"
                     )
                 )
             }
