@@ -1054,22 +1054,6 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun executeNaturalLanguageCommand(commandText: String) {
         if (commandText.isBlank()) return
-        // Intercept API-Football credential setup intent locally WITHOUT calling any AI/LLM
-        // and WITHOUT persisting the command text into Room command history.
-        if (com.example.intelligence.OmegaCommandParser.isApiFootballConfigIntent(commandText)) {
-            _uiState.update {
-                it.copy(
-                    showCommandCentreConfigPanel = true,
-                    backendConfigPanelMessage = if (it.backendBaseUrl.isBlank()) {
-                        BackendMlClient.BACKEND_UNAVAILABLE_MESSAGE
-                    } else {
-                        "Checking authenticated HTTPS backend status..."
-                    }
-                )
-            }
-            refreshBackendProviderStatus()
-            return
-        }
         viewModelScope.launch {
             _uiState.update { it.copy(isCommandExecuting = true) }
             val parsedResult = com.example.intelligence.OmegaCommandParser.parseAndExecute(commandText, _uiState.value.fixtures)
