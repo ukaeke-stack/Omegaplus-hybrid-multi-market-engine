@@ -7,6 +7,7 @@ import httpx
 
 OPENLIGA = "https://api.openligadb.de"
 OPENFOOTBALL = "https://raw.githubusercontent.com/openfootball/football.json/master"
+SPORTSCORE = "https://sportscore.com/api/widget/matches/"
 COMPETITIONS: dict[str, dict[str, Any]] = {
  "39":{"name":"Premier League","hints":("premier league",),"file":"en.1.json"},
  "40":{"name":"Championship","hints":("championship",),"file":"en.2.json"},
@@ -22,7 +23,7 @@ COMPETITIONS: dict[str, dict[str, Any]] = {
 }
 _CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 _CACHE_LOCK = asyncio.Lock()
-CACHE_SECONDS = 240
+CACHE_SECONDS = 60
 
 def _season_start(day: date) -> int:
  return day.year if day.month >= 7 else day.year - 1
@@ -115,6 +116,62 @@ async def _openliga(client: httpx.AsyncClient, season: int, start: date, end: da
   return [v for batch in batches for v in batch],None
  except (httpx.HTTPError,ValueError) as exc: return [],f"OpenLigaDB unavailable ({type(exc).__name__})"
 
+def normalize_sportscore_match(m: dict[str, Any]) -> dict[str, Any] | None:
+ home=(m.get("home") or "").strip(); away=(m.get("away") or "").strip()
+ if not home or not away: return None
+ raw_time=(m.get("time") or "").strip()
+ kickoff=None
+ if raw_time:
+  try:
+   parsed=datetime.fromisoformat(raw_time.replace("Z","+00:00"))
+   if parsed.tzinfo is not None: kickoff=raw_time
+  except ValueError:
+   pass
+ if not kickoff: return None
+ status=(m.get("status") or "").lower()
+ status_text=(m.get("status_text") or "").strip()
+ lower_text=status_text.lower()
+ if status=="finished": short="FT"
+ elif status=="live":
+  if "extra time" in lower_text: short="ET"
+  elif "1st half" in lower_text: short="1H"
+  elif "2nd half" in lower_text: short="2H"
+  elif "half time" in lower_text: short="HT"
+  elif "penalt" in lower_text: short="P"
+  else: short="LIVE"
+ elif "postpon" in lower_text: short="PST"
+ elif "cancel" in lower_text: short="CANC"
+ else: short="NS"
+ def score(value: Any) -> int | None:
+  try: return int(value) if value is not None and str(value).strip()!="" else None
+  except (TypeError,ValueError): return None
+ hg,ag=score(m.get("home_score")),score(m.get("away_score"))
+ slug=(m.get("url") or "").strip()
+ ident="|".join((slug,raw_time,home.casefold(),away.casefold()))
+ fid=int(hashlib.sha256(ident.encode()).hexdigest()[:7],16)+1
+ comp=(m.get("competition") or "Football").strip()
+ country=(m.get("country") or "").strip()
+ league_id=int(hashlib.sha256(comp.casefold().encode()).hexdigest()[:7],16)+1
+ return {"fixture":{"id":fid,"date":kickoff,"timestamp":int(datetime.fromisoformat(kickoff.replace("Z","+00:00")).timestamp()),"timezone":"UTC","venue":{"name":"TBD"},"status":{"long":status_text or status.title() or "Unknown","short":short,"elapsed":score(m.get("live_minute"))}},
+ "league":{"id":league_id,"name":comp,"country":country,"season":int(kickoff[:4]),"round":None},
+ "teams":{"home":{"id":None,"name":home,"winner":hg is not None and ag is not None and hg>ag},"away":{"id":None,"name":away,"winner":hg is not None and ag is not None and ag>hg}},
+ "goals":{"home":hg,"away":ag},"score":{"halftime":{"home":None,"away":None},"fulltime":{"home":hg,"away":ag}},
+ "_source":"SportScore","_source_id":slug or str(fid),"_time_precision":"timestamp","_competition_id":None}
+
+async def _sportscore(client: httpx.AsyncClient, start: date, end: date):
+ try:
+  r=await client.get(SPORTSCORE,params={"sport":"football","limit":50,"src":"omegaplus-hybrid"})
+  r.raise_for_status()
+  payload=r.json()
+  rows=payload.get("matches",[]) if isinstance(payload,dict) else []
+  items=[]
+  for match in rows if isinstance(rows,list) else []:
+   item=normalize_sportscore_match(match)
+   if item and _inside(item["fixture"]["date"],start,end): items.append(item)
+  return items,None
+ except (httpx.HTTPError,ValueError) as exc:
+  return [],f"SportScore unavailable ({type(exc).__name__})"
+
 async def _openfootball(client: httpx.AsyncClient, season: int, start: date, end: date, league: str|None):
  folder=f"{season}-{str(season+1)[-2:]}"
  selected=[(cid,m) for cid,m in COMPETITIONS.items() if m["file"] and (not league or cid==str(league))]
@@ -140,16 +197,22 @@ async def fetch_public_fixtures(*,league: str|None=None,season: str|None=None,da
   if cached and time.monotonic()-cached[0]<CACHE_SECONDS: return cached[1]
  headers={"User-Agent":"OMEGAPLUS-Hybrid/1.0 public fixture fallback","Accept":"application/json"}
  async with httpx.AsyncClient(timeout=9.0,headers=headers,follow_redirects=True) as client:
-  liga,football=await asyncio.gather(_openliga(client,year,start,end,league),_openfootball(client,year,start,end,league))
+  liga,football,sportscore=await asyncio.gather(
+   _openliga(client,year,start,end,league),
+   _openfootball(client,year,start,end,league),
+   _sportscore(client,start,end) if league is None else asyncio.sleep(0, result=([],None)),
+  )
  merged={}
- for item in football[0]+liga[0]:
+ for item in football[0]+liga[0]+sportscore[0]:
   fx=item["fixture"]; teams=item["teams"]
   k="|".join((str(fx.get("date") or "")[:10],teams["home"]["name"].casefold(),teams["away"]["name"].casefold()))
   merged[k]=item # OpenLiga is applied last and wins when both list the same fixture.
  fixtures=sorted(merged.values(),key=lambda x:(x["fixture"].get("date") or "",x["league"]["name"],x["teams"]["home"]["name"]))
  result={"response":fixtures,"paging":{"current":1,"total":1},"errors":{},
- "sources":{"OpenLigaDB":{"status":"available" if liga[0] else ("error" if liga[1] else "no_matching_fixtures"),"count":len(liga[0]),"note":"Community-maintained; kickoff times/results where supplied."},
- "OpenFootball":{"status":"available" if football[0] else "no_matching_fixtures","count":len(football[0]),"note":"Schedule supplement, date-only; not a live-score source."},"OpenLigaDB_error":liga[1]},
+ "sources":{"SportScore":{"status":"available" if sportscore[0] else ("error" if sportscore[1] else "no_matching_fixtures"),"count":len(sportscore[0]),"note":"Live and recent scores; visible Powered by SportScore attribution required."},
+ "OpenLigaDB":{"status":"available" if liga[0] else ("error" if liga[1] else "no_matching_fixtures"),"count":len(liga[0]),"note":"Community-maintained; kickoff times/results where supplied."},
+ "OpenFootball":{"status":"available" if football[0] else "no_matching_fixtures","count":len(football[0]),"note":"Schedule supplement, date-only; not a live-score source."},
+ "OpenLigaDB_error":liga[1],"SportScore_error":sportscore[1]},
  "data_freshness":{"retrieved_at":datetime.now(timezone.utc).isoformat(),"cache_seconds":CACHE_SECONDS,"window_start":start.isoformat(),"window_end":end.isoformat()}}
  async with _CACHE_LOCK: _CACHE[key]=(time.monotonic(),result)
  return result
