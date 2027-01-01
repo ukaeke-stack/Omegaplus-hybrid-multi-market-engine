@@ -63,6 +63,7 @@ from .truth_engine import (
 from .training_eligibility import canonical_row_is_trainable
 from .prediction_eligibility import validate_pre_match_fixture
 from .model_provenance import build_training_lineage, encode_training_lineage, prediction_provenance
+from .public_fixtures import fetch_public_fixtures
 
 logger = get_logger("omegaplus.api")
 
@@ -197,8 +198,7 @@ class RawMatchPayload(BaseModel):
 
 class DatasetIngestRequest(BaseModel):
     source_name: str
-    source_version: str = "1.0"
-    samples: List[SamplePayload] = []
+    source_version: str = "1.0"    samples: List[SamplePayload] = []
     matches: List[RawMatchPayload] = []
 
 
@@ -397,8 +397,7 @@ async def save_admin_api_football_credentials(payload: CredentialPayload):
     raw_key = (payload.api_key or "").strip()
     try:
         vault.save_credential(raw_key)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+    except ValueError as exc:        raise HTTPException(status_code=400, detail=str(exc))
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc))
 
@@ -553,10 +552,29 @@ async def af_fixtures(
     page: int = Query(default=1, ge=1),
     ingest: bool = True,
 ):
-    data, rem, lim = await _fetch_api_football_json(
-        "fixtures",
-        {"league": league, "season": season, "date": date, "from": from_date, "to": to_date, "page": page},
-    )
+    raw_key = vault.get_decrypted_key()
+    public_sources = None
+    rem = lim = None
+    if raw_key:
+        try:
+            data, rem, lim = await _fetch_api_football_json(
+                "fixtures",
+                {"league": league, "season": season, "date": date, "from": from_date, "to": to_date, "page": page},
+            )
+        except HTTPException as primary_error:
+            data = await fetch_public_fixtures(
+                league=league, season=season, date_value=date,
+                from_date=from_date, to_date=to_date,
+            )
+            public_sources = data.get("sources")
+            if not data.get("response"):
+                raise primary_error
+    else:
+        data = await fetch_public_fixtures(
+            league=league, season=season, date_value=date,
+            from_date=from_date, to_date=to_date,
+        )
+        public_sources = data.get("sources")
     items = data.get("response") or []
     report = None
     if ingest and items:
@@ -572,31 +590,35 @@ async def af_fixtures(
             fx_id = fx.get("id")
             if not fx_id:
                 continue
+            source_name = item.get("_source") or "API-Football v3"
+            kickoff = fx.get("date")
+            # Date-only schedule data stays visible but is never assigned a fabricated time.
+            if not kickoff or "T" not in str(kickoff):
+                continue
             raw_inputs.append(
                 RawMatchInput(
-                    provider="API-Football v3",
-                    provider_match_id=str(fx_id),
+                    provider=source_name,
+                    provider_match_id=str(item.get("_source_id") or fx_id),
                     competition=lg.get("name") or "Unknown",
                     season=str(lg.get("season") or season or ""),
                     home_team=(tm.get("home") or {}).get("name") or "",
                     away_team=(tm.get("away") or {}).get("name") or "",
                     match_status=(fx.get("status") or {}).get("short") or "NS",
-                    kickoff_timestamp=fx.get("date"),
+                    kickoff_timestamp=kickoff,
                     ft_home=gl.get("home"),
                     ft_away=gl.get("away"),
                     ht_home=ht.get("home"),
                     ht_away=ht.get("away"),
                     source_observation_timestamp=obs_ts,
                     result_availability_timestamp=obs_ts if gl.get("home") is not None else None,
-                    data_provenance="API-Football v3",
+                    data_provenance=source_name,
                 )
             )
         # This call is made only after the backend itself fetched the provider
         # response. Public dataset-ingest requests cannot assert trusted chronology.
         rep = ingest_matches(db, raw_inputs, trusted_server_observation=True)
         report = rep.__dict__
-    return {"count": len(items), "rate_limit_remaining": rem, "rate_limit_limit": lim, "ingestion_report": report, "fixtures": items, "response": items, "paging": data.get("paging") or {"current": 1, "total": 1}, "errors": data.get("errors") or {}}
-
+    return {"count": len(items), "rate_limit_remaining": rem, "rate_limit_limit": lim, "ingestion_report": report, "fixtures": items, "response": items, "paging": data.get("paging") or {"current": 1, "total": 1}, "errors": data.get("errors") or {}, "sources": public_sources or data.get("sources"), "data_freshness": data.get("data_freshness")}
 
 @app.get("/api/v1/providers/api-football/standings", dependencies=[Depends(require_https), Depends(require_auth)])
 async def af_standings(league: str, season: str):
@@ -797,8 +819,7 @@ def generate_predictions(req: GeneratePredictionsRequest):
     return {
         "fixture_id": req.fixture_id,
         "home_xg": round(h_xg, 3),
-        "away_xg": round(a_xg, 3),
-        "model_id": model_id,
+        "away_xg": round(a_xg, 3),        "model_id": model_id,
         "model_version": model_ver,
         "persisted_count": persisted,
         "predictions": [p.to_dict() for p in preds],
@@ -997,8 +1018,7 @@ def train_model(req: TrainRequest):
         ),
     )
     db.execute(
-        "INSERT INTO experiment_runs (run_id, model_name, family, dataset_size, walk_forward_folds, brier_score, log_loss, ece, roi_pct, promoted, notes, created_at_epoch) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO experiment_runs (run_id, model_name, family, dataset_size, walk_forward_folds, brier_score, log_loss, ece, roi_pct, promoted, notes, created_at_epoch) "        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             f"exp-{artifact.version_id}",
             artifact.model_name,
@@ -1197,8 +1217,7 @@ async def _execute_admin_job(job_name: str) -> dict[str, Any]:
                 f"Validated Truth Engine: raw={counts['raw_imported_records']}, "
                 f"canonical={counts['validated_canonical_records']}, "
                 f"training_eligible={counts['chronologically_eligible_training_records']}, "
-                f"stat_usable={counts['statistically_usable_records']}, "
-                f"imported_only={counts['imported_only_records']}."
+                f"stat_usable={counts['statistically_usable_records']}, "                f"imported_only={counts['imported_only_records']}."
             )
             jid = db.record_job("validate", "COMPLETED", summary=msg)
             return {"job_id": jid, "job_name": job_name, "status": "COMPLETED", "summary": msg, "details": counts}
@@ -1397,8 +1416,7 @@ def backup_snapshot():
 
 
 # --- Genuine SportyBet Nigeria Non-Staking Share Slip Integration ---
-class SportyBetSelectionPayload(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class SportyBetSelectionPayload(BaseModel):    model_config = ConfigDict(extra="forbid")
 
     fixture_id: str
     competition: str = ""
@@ -1490,4 +1508,3 @@ async def sportybet_read_booking_code(share_code: str):
 @app.get("/api/v1/sportybet/bookings", dependencies=[Depends(require_https), Depends(require_auth)])
 def sportybet_list_bookings(limit: int = Query(default=50, ge=1, le=200)):
     return {"bookings": db.list_sportybet_bookings(limit=limit)}
-
