@@ -29,7 +29,7 @@ class OmegaCommandCentreConfigTest {
     @Test
     fun exactSecurityDisclosureMatchesRequirement() {
         assertEquals(
-            "Your API key will be sent directly to your authenticated OMEGAPLUS backend over HTTPS. It will not be submitted to the AI conversation or stored in chat history.",
+            "The API-Football key is server-side only. Configure API_FOOTBALL_KEY in the Render service environment variables; never enter it in this Android app.",
             API_FOOTBALL_BACKEND_DISCLOSURE
         )
     }
