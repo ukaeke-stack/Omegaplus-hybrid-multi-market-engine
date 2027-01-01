@@ -25,8 +25,7 @@ fun CompetitionDiscoveryScreen(
     competitions: List<CompetitionEntity>,
     onDiscoverLeagues: (String) -> Unit,
     onToggleCompetition: (String, Boolean) -> Unit,
-    onSyncEnabled: () -> Unit,
-    onNavigateToConfig: () -> Unit
+    onSyncEnabled: () -> Unit
 ) {
     var search by remember { mutableStateOf("") }
     var countryQuery by remember { mutableStateOf("") }
