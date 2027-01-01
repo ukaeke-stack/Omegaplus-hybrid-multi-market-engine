@@ -11,7 +11,7 @@ COMPETITIONS: dict[str, dict[str, Any]] = {
  "39":{"name":"Premier League","hints":("premier league",),"file":"en.1.json"},
  "40":{"name":"Championship","hints":("championship",),"file":"en.2.json"},
  "78":{"name":"Bundesliga","hints":("bundesliga",),"file":"de.1.json"},
- "79":{"name":"2. Bundesliga","hints":("2. bundesliga",),"file":"de.2.json"},
+ "79":{"name":"2. Bundesliga","hints":("2 bundesliga",),"file":"de.2.json"},
  "140":{"name":"La Liga","hints":("la liga","primera division"),"file":"es.1.json"},
  "135":{"name":"Serie A","hints":("serie a",),"file":"it.1.json"},
  "61":{"name":"Ligue 1","hints":("ligue 1",),"file":"fr.1.json"},
