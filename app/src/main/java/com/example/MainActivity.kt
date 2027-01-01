@@ -21,6 +21,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -49,6 +50,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             MyApplicationTheme {
+                val uriHandler = LocalUriHandler.current
                 val navController = rememberNavController()
                 val uiState by viewModel.uiState.collectAsState()
                 val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -163,6 +165,18 @@ class MainActivity : ComponentActivity() {
                 ) {
                     Scaffold(
                         modifier = Modifier.fillMaxSize(),
+                        bottomBar = {
+                            Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    TextButton(onClick = { uriHandler.openUri("https://sportscore.com/") }) {
+                                        Text("Powered by SportScore", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
+                        },
                         topBar = {
                             if (currentRoute != "match_detail/{fixtureId}") {
                                 TopAppBar(
