@@ -71,7 +71,7 @@ def normalize_openfootball_match(m: dict[str,Any], cid: str, name: str, season: 
  if not home or not away or not re.fullmatch(r"\d{4}-\d{2}-\d{2}",day): return None
  ident="|".join((cid,day,home.casefold(),away.casefold()))
  fid=int(hashlib.sha256(ident.encode()).hexdigest()[:7],16) + 1
- ft=((m.get("score") or {}).get("ft") or [])
+ score=m.get("score"); ft=(score.get("ft") or []) if isinstance(score,dict) else []
  hg=ft[0] if len(ft)>1 and isinstance(ft[0],int) else None
  ag=ft[1] if len(ft)>1 and isinstance(ft[1],int) else None
  done=hg is not None and ag is not None
