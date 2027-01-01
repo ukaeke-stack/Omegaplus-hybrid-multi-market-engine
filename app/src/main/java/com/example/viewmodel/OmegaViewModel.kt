@@ -267,7 +267,7 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
         val status = when {
             _uiState.value.backendProviderConfigured && !meta.lastSuccessTimestamp.isNullOrBlank() -> "Connected (Backend Vault)"
             _uiState.value.backendProviderConfigured -> "Configured on Backend"
-            _uiState.value.backendReachable -> "Connected (Public Fixture Sources)"
+            _uiState.value.backendReachable -> "Backend Connected (Public Fallback Enabled)"
             !proxyUrl.isBlank() -> "Proxy Configured (Untested)"
             hasLegacy -> "Legacy Local Key (Migrate Recommended)"
             else -> ApiConnectionStatus.NOT_CONFIGURED.label
@@ -286,7 +286,7 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
                 apiFootballPlan = meta.subscriptionPlan.orEmpty(),
                 apiFootballRateLimitRemaining = meta.rateLimitRemaining,
                 apiFootballRateLimitLimit = meta.rateLimitLimit,
-                apiFootballLastMessage = meta.lastError ?: when { it.backendReachable && !it.backendProviderConfigured -> "API-Football key is optional: public fixture sources are available through the connected backend."; proxyUrl.isBlank() -> "Backend-first mode: configure your authenticated HTTPS backend."; else -> "Backend proxy: $proxyUrl" },
+                apiFootballLastMessage = meta.lastError ?: when { it.backendReachable && !it.backendProviderConfigured -> "API-Football key is optional; public fallback sources are enabled. Source availability is checked during fixture retrieval."; proxyUrl.isBlank() -> "Backend-first mode: configure your authenticated HTTPS backend."; else -> "Backend proxy: $proxyUrl" },
                 backendBaseUrl = proxyUrl,
                 backendStatus = when {
                     proxyUrl.isBlank() -> "Not Deployed / Not Configured"
@@ -792,10 +792,10 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
                     backendProviderConfigured = health.apiFootballConfigured,
                     backendStatus = if (health.isReachable) {
                         if (health.apiFootballConfigured) "Healthy (${health.mlEngineVersion ?: "v1"})"
-                        else "Healthy (Public Fixture Fallback)"
+                        else "Healthy (Public Fallback Enabled)"
                     } else health.message,
                     apiFootballStatus = if (health.isReachable && !health.apiFootballConfigured) "Connected (Public Fixture Sources)" else it.apiFootballStatus,
-                    apiFootballLastMessage = if (health.isReachable && !health.apiFootballConfigured) "API-Football key is optional; the backend can retrieve fixtures from public sources." else it.apiFootballLastMessage,
+                    apiFootballLastMessage = if (health.isReachable && !health.apiFootballConfigured) "API-Football key is optional; public fallback sources are enabled. Source availability is checked during fixture retrieval." else it.apiFootballLastMessage,
                     showApiKeySetupNotification = if (health.isReachable) false else it.showApiKeySetupNotification,
                     backendVersion = health.mlEngineVersion.orEmpty()
                 )
