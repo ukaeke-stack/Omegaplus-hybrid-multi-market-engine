@@ -66,7 +66,7 @@ class OmegaSyncWorker(
                             providerName = PROVIDER_API_FOOTBALL,
                             status = "Not Configured",
                             lastSuccessTimestamp = existingState?.lastSuccessTimestamp.orEmpty(),
-                            lastError = "No authenticated HTTPS backend proxy configured.",
+                            lastError = "Central public fixture service is not reachable.",
                             requestCount = existingState?.requestCount ?: 0,
                             rateLimitRemaining = null,
                             rateLimitLimit = null,
@@ -81,7 +81,7 @@ class OmegaSyncWorker(
                             id = "sync-unconf-$nowMillis",
                             timestamp = nowFormatted,
                             category = "WorkManager Sync",
-                            action = "Background sync completed with no external calls (API-Football credentials not configured).",
+                            action = "Background sync skipped because the central fixture service URL is unavailable.",
                             operator = "workmanager_scheduler",
                             status = "Skipped"
                         )
