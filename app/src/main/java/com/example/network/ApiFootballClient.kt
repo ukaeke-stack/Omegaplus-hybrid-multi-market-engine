@@ -669,7 +669,14 @@ class ApiFootballClient(
             val paging = root.optJSONObject("paging")
             val currentPage = paging?.optInt("current", 1) ?: 1
             val totalPages = paging?.optInt("total", 1) ?: 1
-            val array = root.optJSONArray("response") ?: return ApiFootballPagedResult(true, emptyList(), currentPage, totalPages, rlRemaining, rlLimit)
+            // Accept both the API-Football-compatible response envelope and
+            // the public adapter's explicit fixtures field. Prefer a non-empty response.
+            val responseArray = root.optJSONArray("response")
+            val array = if (responseArray != null && responseArray.length() > 0) {
+                responseArray
+            } else {
+                root.optJSONArray("fixtures") ?: responseArray
+            } ?: return ApiFootballPagedResult(true, emptyList(), currentPage, totalPages, rlRemaining, rlLimit)
 
             val list = mutableListOf<FixtureEntity>()
             for (i in 0 until array.length()) {

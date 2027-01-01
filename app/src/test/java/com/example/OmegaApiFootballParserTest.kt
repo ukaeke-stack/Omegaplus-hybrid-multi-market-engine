@@ -81,6 +81,29 @@ class OmegaApiFootballParserTest {
     }
 
     @Test
+    fun testParsePublicFixtureArrayWhenResponseEnvelopeIsEmpty() {
+        val json = """
+            {
+              "response": [],
+              "fixtures": [
+                {
+                  "fixture": {"id": 7654321, "date": "2027-01-01T18:00:00+00:00", "status": {"short": "1H"}},
+                  "league": {"name": "Premier League", "season": 2026},
+                  "teams": {"home": {"name": "Home FC"}, "away": {"name": "Away FC"}},
+                  "goals": {"home": 1, "away": 0},
+                  "_source": "SportScore"
+                }
+              ]
+            }
+        """.trimIndent()
+        val result = ApiFootballClient.parseFixturesResponse(json, "2027-01-01 18:05:00")
+        assertEquals(1, result.items.size)
+        assertEquals("SportScore", result.items.single().providerSource)
+        assertEquals("LIVE", result.items.single().status)
+        assertEquals(1, result.items.single().scoreHome)
+    }
+
+    @Test
     fun testParseFixturesWithScoresAndPaging() {
         val json = """
             {

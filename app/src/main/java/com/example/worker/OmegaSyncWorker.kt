@@ -42,18 +42,20 @@ class OmegaSyncWorker(
 
             try {
                 val existingState = dao.getProviderState(PROVIDER_API_FOOTBALL)
-                if (existingState?.isPaused == true) {
+                // A provider pause must never disable independent no-key public feeds.
+                // It only suppresses optional per-competition provider requests below.
+                val providerPaused = existingState?.isPaused == true
+                if (providerPaused) {
                     dao.insertAuditLog(
                         AuditLogEntity(
                             id = "sync-paused-$nowMillis",
                             timestamp = nowFormatted,
                             category = "WorkManager Sync",
-                            action = "API-Football sync skipped because provider is paused in Admin Console.",
+                            action = "API-Football provider is paused; independent public fixture feeds will still be synchronized.",
                             operator = "workmanager_scheduler",
-                            status = "Paused"
+                            status = "Public Sources Active"
                         )
                     )
-                    return@withContext true
                 }
 
                 val proxyUrl = credentialStore.getBackendProxyUrl()
@@ -126,7 +128,7 @@ class OmegaSyncWorker(
                         syncedFixtures += result.items.size
                     }
 
-                for (comp in enabledCompetitions) {
+                for (comp in if (providerPaused) emptyList() else enabledCompetitions) {
                     var currentPage = 1
                     var totalPages = 1
                     val maxPages = 3
@@ -181,8 +183,8 @@ class OmegaSyncWorker(
                 val newStatus = when {
                     errors.isNotEmpty() && syncedFixtures == 0 -> "Error"
                     errors.isNotEmpty() -> "Degraded"
-                    enabledCompetitions.isEmpty() && syncedFixtures > 0 -> "Connected (Public Sources)"
-                    enabledCompetitions.isEmpty() -> "Ready (No public fixtures available)"
+                    (providerPaused || enabledCompetitions.isEmpty()) && syncedFixtures > 0 -> "Connected (Public Sources)"
+                    (providerPaused || enabledCompetitions.isEmpty()) -> "Ready (No public fixtures available)"
                     else -> "Connected"
                 }
                 val lastSuccess = if (errors.isEmpty() || syncedFixtures > 0) nowFormatted
@@ -209,7 +211,7 @@ class OmegaSyncWorker(
                         id = "sync-$nowMillis",
                         timestamp = nowFormatted,
                         category = "WorkManager Autonomous Sync",
-                        action = "Synced $syncedFixtures fixtures across ${enabledCompetitions.size} enabled competitions ($finishedFound finished, $conflictsDetected conflicts). Settled ${settlementReport.settledCount} predictions.",
+                        action = "Synced $syncedFixtures fixtures from the global public feed and ${if (providerPaused) 0 else enabledCompetitions.size} enabled competitions ($finishedFound finished, $conflictsDetected conflicts). Settled ${settlementReport.settledCount} predictions.",
                         operator = "workmanager_scheduler",
                         status = if (errors.isEmpty()) "Success" else "Warning"
                     )
