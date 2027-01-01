@@ -193,7 +193,7 @@ class ApiFootballClient(
             // Test the authenticated fixture route, not /proxy/status. The latter
             // requires an API-Football credential and incorrectly reports a healthy
             // public-source backend as unavailable on no-key deployments.
-            val url = buildUrl("/providers/api-football/fixtures", mapOf("ingest" to "false"), proxyBaseUrl)
+            val url = buildUrl("/fixtures", mapOf("ingest" to "false"), proxyBaseUrl)
             val (code, body, _) = executeGetWithRetry(url, apiKey = null, proxyBearerToken = proxyBearerToken, maxAttempts = 2)
             val latency = (System.currentTimeMillis() - start).toInt()
             if (code !in 200..299 || body.isNullOrBlank()) {
