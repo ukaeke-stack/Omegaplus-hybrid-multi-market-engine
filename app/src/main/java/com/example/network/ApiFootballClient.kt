@@ -411,8 +411,11 @@ class ApiFootballClient(
         )
 
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
+            .connectTimeout(20, TimeUnit.SECONDS)
+            // Render Free cold starts can take around 45-60 seconds. The previous
+            // 15-second read timeout expired before the service finished waking.
+            .readTimeout(90, TimeUnit.SECONDS)
+            .callTimeout(120, TimeUnit.SECONDS)
             .build()
 
         fun parseStatusResponse(
