@@ -12,7 +12,7 @@ COMPETITIONS: dict[str, dict[str, Any]] = {
  "40":{"name":"Championship","hints":("championship",),"file":"en.2.json"},
  "78":{"name":"Bundesliga","hints":("bundesliga",),"file":"de.1.json"},
  "79":{"name":"2. Bundesliga","hints":("2 bundesliga",),"file":"de.2.json"},
- "140":{"name":"La Liga","hints":("la liga","primera division"),"file":"es.1.json"},
+ "140":{"name":"La Liga","hints":("la liga","laliga","primera division"),"file":"es.1.json"},
  "135":{"name":"Serie A","hints":("serie a",),"file":"it.1.json"},
  "61":{"name":"Ligue 1","hints":("ligue 1",),"file":"fr.1.json"},
  "88":{"name":"Eredivisie","hints":("eredivisie",),"file":"nl.1.json"},
@@ -95,11 +95,12 @@ def normalize_openfootball_match(m: dict[str,Any], cid: str, name: str, season: 
 async def _openliga(client: httpx.AsyncClient, season: int, start: date, end: date, league: str|None):
  try:
   r=await client.get(f"{OPENLIGA}/getavailableleagues/{season}"); r.raise_for_status(); rows=r.json()
-  selected=[]
+  selected_by_comp={}
   for row in rows if isinstance(rows,list) else []:
    cid,_=_comp(row.get("leagueName") or "")
-   if row.get("leagueShortcut") and cid and (not league or cid==str(league)):
-    selected.append((str(row["leagueShortcut"]),str(row.get("leagueName") or "")))
+   if row.get("leagueShortcut") and cid and (not league or cid==str(league)) and cid not in selected_by_comp:
+    selected_by_comp[cid]=(str(row["leagueShortcut"]),str(row.get("leagueName") or ""))
+  selected=list(selected_by_comp.values())
   async def one(shortcut: str):
    try:
     res=await client.get(f"{OPENLIGA}/getmatchdata/{shortcut}/{season}"); res.raise_for_status()
