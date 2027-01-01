@@ -197,7 +197,9 @@ class RawMatchPayload(BaseModel):
 
 
 class DatasetIngestRequest(BaseModel):
-    source_name: str    source_version: str = "1.0"    samples: List[SamplePayload] = []
+    source_name: str
+    source_version: str = "1.0"
+    samples: List[SamplePayload] = []
     matches: List[RawMatchPayload] = []
 
 
@@ -396,7 +398,9 @@ async def save_admin_api_football_credentials(payload: CredentialPayload):
     raw_key = (payload.api_key or "").strip()
     try:
         vault.save_credential(raw_key)
-    except ValueError as exc:        raise HTTPException(status_code=400, detail=str(exc))    except RuntimeError as exc:
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc))
 
     ok, msg, plan, rem, lim = await _probe_api_football_status(raw_key)
@@ -595,7 +599,8 @@ async def af_fixtures(
                 continue
             raw_inputs.append(
                 RawMatchInput(
-                    provider=source_name,                    provider_match_id=str(item.get("_source_id") or fx_id),
+                    provider=source_name,
+                    provider_match_id=str(item.get("_source_id") or fx_id),
                     competition=lg.get("name") or "Unknown",
                     season=str(lg.get("season") or season or ""),
                     home_team=(tm.get("home") or {}).get("name") or "",
@@ -616,6 +621,7 @@ async def af_fixtures(
         rep = ingest_matches(db, raw_inputs, trusted_server_observation=True)
         report = rep.__dict__
     return {"count": len(items), "rate_limit_remaining": rem, "rate_limit_limit": lim, "ingestion_report": report, "fixtures": items, "response": items, "paging": data.get("paging") or {"current": 1, "total": 1}, "errors": data.get("errors") or {}, "sources": public_sources or data.get("sources"), "data_freshness": data.get("data_freshness")}
+
 
 @app.get("/api/v1/providers/api-football/standings", dependencies=[Depends(require_https), Depends(require_auth)])
 async def af_standings(league: str, season: str):
@@ -794,7 +800,8 @@ def generate_predictions(req: GeneratePredictionsRequest):
 
     aux = AuxiliaryStatsInput(**req.aux.model_dump()) if req.aux else None
     preds, skipped = generate_multi_market_predictions(
-        fixture_id=req.fixture_id,        competition=req.competition,
+        fixture_id=req.fixture_id,
+        competition=req.competition,
         home_team=req.home_team,
         away_team=req.away_team,
         kickoff_timestamp=req.kickoff_timestamp,
@@ -815,7 +822,8 @@ def generate_predictions(req: GeneratePredictionsRequest):
     return {
         "fixture_id": req.fixture_id,
         "home_xg": round(h_xg, 3),
-        "away_xg": round(a_xg, 3),        "model_id": model_id,
+        "away_xg": round(a_xg, 3),
+        "model_id": model_id,
         "model_version": model_ver,
         "persisted_count": persisted,
         "predictions": [p.to_dict() for p in preds],
@@ -993,7 +1001,8 @@ def train_model(req: TrainRequest):
         "INSERT INTO model_versions (version_id, model_name, family, status, trained_flag, train_size, val_size, test_size, brier_score, log_loss, ece, accuracy, roi_pct, trained_at_epoch, notes) "
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
-            artifact.version_id,            artifact.model_name,
+            artifact.version_id,
+            artifact.model_name,
             "DixonColes",
             artifact.status,
             db.bool_param(True),
@@ -1013,7 +1022,8 @@ def train_model(req: TrainRequest):
         ),
     )
     db.execute(
-        "INSERT INTO experiment_runs (run_id, model_name, family, dataset_size, walk_forward_folds, brier_score, log_loss, ece, roi_pct, promoted, notes, created_at_epoch) "        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO experiment_runs (run_id, model_name, family, dataset_size, walk_forward_folds, brier_score, log_loss, ece, roi_pct, promoted, notes, created_at_epoch) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             f"exp-{artifact.version_id}",
             artifact.model_name,
@@ -1192,7 +1202,8 @@ def _require_scheduler_auth(authorization: Optional[str] = Header(default=None))
 
 async def _execute_admin_job(job_name: str) -> dict[str, Any]:
     allowed = {"settle", "validate", "evaluate_retrain", "provider_health", "sync_fixtures", "generate_predictions"}
-    if job_name not in allowed:        raise HTTPException(status_code=400, detail=f"Unsupported job '{job_name}'. Allowed: {sorted(allowed)}")
+    if job_name not in allowed:
+        raise HTTPException(status_code=400, detail=f"Unsupported job '{job_name}'. Allowed: {sorted(allowed)}")
 
     owner = f"job-{uuid.uuid4().hex[:6]}"
     if not db.acquire_lock(f"lock_{job_name}", owner, ttl_seconds=180):
@@ -1211,7 +1222,8 @@ async def _execute_admin_job(job_name: str) -> dict[str, Any]:
                 f"Validated Truth Engine: raw={counts['raw_imported_records']}, "
                 f"canonical={counts['validated_canonical_records']}, "
                 f"training_eligible={counts['chronologically_eligible_training_records']}, "
-                f"stat_usable={counts['statistically_usable_records']}, "                f"imported_only={counts['imported_only_records']}."
+                f"stat_usable={counts['statistically_usable_records']}, "
+                f"imported_only={counts['imported_only_records']}."
             )
             jid = db.record_job("validate", "COMPLETED", summary=msg)
             return {"job_id": jid, "job_name": job_name, "status": "COMPLETED", "summary": msg, "details": counts}
@@ -1238,9 +1250,7 @@ async def _execute_admin_job(job_name: str) -> dict[str, Any]:
         if job_name == "sync_fixtures":
             raw_key = vault.get_decrypted_key()
             if not raw_key:
-                # Keep the scheduled fixture pipeline useful without a paid provider key.
-                # Public sources are normalized through the same trusted backend adapter;
-                # date-only records are returned to the app but not ingested as timed matches.
+                # Use the same public fallback in scheduled sync when no paid key is configured.
                 fallback = await af_fixtures(ingest=True)
                 source_counts = {
                     name: details.get("count", 0)
@@ -1252,7 +1262,7 @@ async def _execute_admin_job(job_name: str) -> dict[str, Any]:
                 msg = (
                     f"Public fixture sync retrieved {total} fixtures. "
                     f"Source counts: {source_counts}. "
-                    "OpenFootball date-only rows are excluded from canonical training ingestion."
+                    "Date-only OpenFootball rows are excluded from canonical timed-match ingestion."
                 )
                 jid = db.record_job("sync_fixtures", status, summary=msg)
                 return {"job_id": jid, "job_name": job_name, "status": status, "summary": msg, "sources": fallback.get("sources")}
@@ -1408,6 +1418,7 @@ async def _run_scheduled_cycle(source: str = "cloud_scheduler") -> dict[str, Any
 async def run_admin_job(job_name: str):
     return await _execute_admin_job(job_name)
 
+
 @app.post("/api/v1/admin/scheduler/tick", dependencies=[Depends(require_https), Depends(_require_scheduler_auth)])
 async def scheduler_tick(job: Optional[str] = Query(default=None)):
     """HTTPS trigger for Google Cloud Scheduler (runs full cycle or a single named job)."""
@@ -1424,7 +1435,8 @@ def backup_snapshot():
 
 
 # --- Genuine SportyBet Nigeria Non-Staking Share Slip Integration ---
-class SportyBetSelectionPayload(BaseModel):    model_config = ConfigDict(extra="forbid")
+class SportyBetSelectionPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
 
     fixture_id: str
     competition: str = ""
