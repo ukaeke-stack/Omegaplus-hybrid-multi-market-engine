@@ -35,7 +35,7 @@ Keep this encryption key private and stable: changing it makes previously encryp
 
 ## No-key public fixture fallback
 
-The authenticated `GET /api/v1/providers/api-football/fixtures` route uses API-Football when its server-side credential is available. If the key is absent or the API-Football request fails, it falls back to:
+The read-only `GET /api/v1/providers/api-football/fixtures` route is public over HTTPS and requires no user URL, token, or provider key. It uses no-key sources by default: SportScore for live/recent matches, OpenLigaDB for community-maintained fixtures/results, and OpenFootball as a date-only schedule supplement. The optional API-Football source is disabled for public traffic unless `OMEGA_PUBLIC_API_FOOTBALL_ENABLED=true` is set server-side. Canonical ingestion requires the backend bearer token (`ingest=true`).
 
 - **OpenLigaDB** for community-maintained fixtures, exact kickoff times and results where supplied. Coverage is league-dependent; it is not a worldwide live-data guarantee. Polling is cached for four minutes to reduce load.
 - **OpenFootball football.json** as a schedule supplement for selected competitions. Its data is updated periodically (currently described by its maintainers as daily), has date-only precision, and is not a live-score feed.
