@@ -267,13 +267,14 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
         val status = when {
             _uiState.value.backendProviderConfigured && !meta.lastSuccessTimestamp.isNullOrBlank() -> "Connected (Backend Vault)"
             _uiState.value.backendProviderConfigured -> "Configured on Backend"
+            _uiState.value.backendReachable -> "Connected (Public Fixture Sources)"
             !proxyUrl.isBlank() -> "Proxy Configured (Untested)"
             hasLegacy -> "Legacy Local Key (Migrate Recommended)"
             else -> ApiConnectionStatus.NOT_CONFIGURED.label
         }
         _uiState.update {
             it.copy(
-                showApiKeySetupNotification = readiness.shouldNotifyUserForKey && !it.backendProviderConfigured,
+                showApiKeySetupNotification = readiness.shouldNotifyUserForKey && !it.backendProviderConfigured && proxyUrl.isBlank(),
                 apiKeyNotificationTitle = readiness.notificationTitle,
                 apiKeyNotificationBody = readiness.notificationBody,
                 apiKeySetupInstructions = readiness.setupInstructions,
@@ -285,7 +286,7 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
                 apiFootballPlan = meta.subscriptionPlan.orEmpty(),
                 apiFootballRateLimitRemaining = meta.rateLimitRemaining,
                 apiFootballRateLimitLimit = meta.rateLimitLimit,
-                apiFootballLastMessage = meta.lastError ?: if (proxyUrl.isBlank()) "Backend-first mode: configure your authenticated HTTPS backend." else "Backend proxy: $proxyUrl",
+                apiFootballLastMessage = meta.lastError ?: when { it.backendReachable && !it.backendProviderConfigured -> "API-Football key is optional: public fixture sources are available through the connected backend."; proxyUrl.isBlank() -> "Backend-first mode: configure your authenticated HTTPS backend."; else -> "Backend proxy: $proxyUrl" },
                 backendBaseUrl = proxyUrl,
                 backendStatus = when {
                     proxyUrl.isBlank() -> "Not Deployed / Not Configured"
@@ -565,7 +566,7 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
                     apiFootballRateLimitLimit = status.rateLimitLimit,
                     apiFootballLastMessage = safeMessage,
                     backendConfigPanelMessage = safeMessage,
-                    showApiKeySetupNotification = !status.isConfigured
+                    showApiKeySetupNotification = !status.isConfigured && !status.backendReachable
                 )
             }
         }
@@ -788,8 +789,14 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update {
                 it.copy(
                     backendReachable = health.isReachable,
-                    backendProviderConfigured = health.apiFootballConfigured || it.backendProviderConfigured,
-                    backendStatus = if (health.isReachable) "Healthy (${health.mlEngineVersion ?: "v1"})" else health.message,
+                    backendProviderConfigured = health.apiFootballConfigured,
+                    backendStatus = if (health.isReachable) {
+                        if (health.apiFootballConfigured) "Healthy (${health.mlEngineVersion ?: "v1"})"
+                        else "Healthy (Public Fixture Fallback)"
+                    } else health.message,
+                    apiFootballStatus = if (health.isReachable && !health.apiFootballConfigured) "Connected (Public Fixture Sources)" else it.apiFootballStatus,
+                    apiFootballLastMessage = if (health.isReachable && !health.apiFootballConfigured) "API-Football key is optional; the backend can retrieve fixtures from public sources." else it.apiFootballLastMessage,
+                    showApiKeySetupNotification = if (health.isReachable) false else it.showApiKeySetupNotification,
                     backendVersion = health.mlEngineVersion.orEmpty()
                 )
             }
