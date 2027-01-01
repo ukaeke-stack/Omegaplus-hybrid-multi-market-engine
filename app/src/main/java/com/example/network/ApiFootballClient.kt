@@ -385,7 +385,8 @@ class ApiFootballClient(
         date: String? = null,
         page: Int = 1,
         proxyBaseUrl: String? = null,
-        proxyBearerToken: String? = null
+        proxyBearerToken: String? = null,
+        maxAttempts: Int = 2
     ): ApiFootballPagedResult<FixtureEntity> = withContext(Dispatchers.IO) {
         val query = mutableMapOf<String, String>()
         if (!leagueId.isNullOrBlank()) query["league"] = leagueId
@@ -397,11 +398,13 @@ class ApiFootballClient(
             // Public read-only fixture feed: no per-user token and no write-side ingestion.
             query["ingest"] = "false"
             val url = buildUrl("/fixtures", query, proxyBaseUrl)
-            val (code, body, rl) = executeGetWithRetry(url, apiKey, proxyBearerToken)
+            val (code, body, rl) = executeGetWithRetry(url, apiKey, proxyBearerToken, maxAttempts)
             if (code !in 200..299 || body.isNullOrBlank()) {
                 return@withContext ApiFootballPagedResult(false, emptyList(), page, page, rl.first, rl.second, ApiFootballReadiness.classifyHttpStatus(code), "HTTP $code fetching fixtures")
             }
             parseFixturesResponse(body, nowIso(), rl.first, rl.second)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             ApiFootballPagedResult(false, emptyList(), page, page, errorStatus = ApiConnectionStatus.CONNECTION_ERROR, errorMessage = redactBoth(e.localizedMessage ?: "Network error", apiKey, proxyBearerToken))
         }

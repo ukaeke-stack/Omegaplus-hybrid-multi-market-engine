@@ -11,6 +11,7 @@ import com.example.intelligence.SettlementEngine
 import com.example.network.ApiFootballClient
 import com.example.network.FootballDataCsvParser
 import com.example.security.SecureCredentialStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -131,7 +132,15 @@ class OmegaSyncWorker(
                     syncedFixtures += globalParsedCount
                 }
 
-                for (comp in if (providerPaused) emptyList() else enabledCompetitions) {
+                // The global public feed already contains cross-competition fixtures. Avoid
+                // issuing duplicate per-competition requests when it succeeded; this was
+                // multiplying cold-start delays and leaving the manual refresh spinner active.
+                val fallbackCompetitions = if (globalParsedCount > 0 || providerPaused) {
+                    emptyList()
+                } else {
+                    enabledCompetitions.take(2)
+                }
+                for (comp in fallbackCompetitions) {
                     var currentPage = 1
                     var totalPages = 1
                     val maxPages = 3
@@ -228,6 +237,8 @@ class OmegaSyncWorker(
                     )
                 )
                 errors.isEmpty() || syncedFixtures > 0
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 val safeMessage = SecureCredentialStore.redactSecrets(
                     e.localizedMessage ?: "Unknown error",
