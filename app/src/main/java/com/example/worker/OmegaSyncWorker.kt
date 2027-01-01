@@ -102,31 +102,34 @@ class OmegaSyncWorker(
                 var latestLimit: Int? = existingState?.rateLimitLimit
                 val errors = mutableListOf<String>()
 
-                // Always fetch the global no-key live/recent feed. This is independent
-                    // of the user's competition filters and keeps SportScore live matches visible.
-                    val result = client.fetchFixtures(
-                        apiKey = null,
-                        proxyBaseUrl = proxyUrl,
-                        proxyBearerToken = proxyToken
-                    )
-                    requestsMade++
-                    if (!result.isSuccess) {
-                        errors.add(result.errorMessage ?: "Public fixture sources are unavailable.")
-                    } else if (result.items.isNotEmpty()) {
-                        for (fx in result.items) {
-                            val existing = dao.getFixtureById(fx.id)
-                            if (fx.scoreHome != null && fx.scoreAway != null &&
-                                SettlementEngine.hasScoreConflict(
-                                    existing?.scoreHome, existing?.scoreAway, fx.scoreHome, fx.scoreAway
-                                )
-                            ) {
-                                conflictsDetected++
-                            }
-                            if (fx.status == "FINISHED") finishedFound++
+                // Always fetch the global no-key public feed independently of competition filters.
+                val globalFeedResult = client.fetchFixtures(
+                    apiKey = null,
+                    proxyBaseUrl = proxyUrl,
+                    proxyBearerToken = proxyToken
+                )
+                requestsMade++
+                val globalParsedCount = globalFeedResult.items.size
+                if (!globalFeedResult.isSuccess) {
+                    errors.add(globalFeedResult.errorMessage ?: "Public fixture sources are unavailable.")
+                } else if (globalParsedCount == 0) {
+                    // A 2xx response with no parseable fixtures must not be reported as a healthy sync.
+                    errors.add("Public fixture endpoint succeeded but returned zero parseable fixtures.")
+                } else {
+                    for (fx in globalFeedResult.items) {
+                        val existing = dao.getFixtureById(fx.id)
+                        if (fx.scoreHome != null && fx.scoreAway != null &&
+                            SettlementEngine.hasScoreConflict(
+                                existing?.scoreHome, existing?.scoreAway, fx.scoreHome, fx.scoreAway
+                            )
+                        ) {
+                            conflictsDetected++
                         }
-                        dao.insertFixtures(result.items)
-                        syncedFixtures += result.items.size
+                        if (fx.status == "FINISHED") finishedFound++
                     }
+                    dao.insertFixtures(globalFeedResult.items)
+                    syncedFixtures += globalParsedCount
+                }
 
                 for (comp in if (providerPaused) emptyList() else enabledCompetitions) {
                     var currentPage = 1
@@ -177,6 +180,14 @@ class OmegaSyncWorker(
                     dao.updateCompetitionLastSynced(comp.id, nowFormatted)
                 }
 
+                // Verify persistence independently from the parser count. Room is the
+                // source observed by the Android UI, so a mismatch must be visible in diagnostics.
+                val roomLiveFixtureCount = dao.getLiveFixtureCount()
+                val roomTotalFixtureCount = dao.getFixtureCount()
+                if (globalParsedCount > 0 && roomLiveFixtureCount == 0) {
+                    errors.add("Parser accepted $globalParsedCount fixtures but Room contains zero live-data fixtures.")
+                }
+
                 // Trigger settlement pass on finished fixtures
                 val settlementReport = performSettlementPass(context)
 
@@ -211,7 +222,7 @@ class OmegaSyncWorker(
                         id = "sync-$nowMillis",
                         timestamp = nowFormatted,
                         category = "WorkManager Autonomous Sync",
-                        action = "Synced $syncedFixtures fixtures from the global public feed and ${if (providerPaused) 0 else enabledCompetitions.size} enabled competitions ($finishedFound finished, $conflictsDetected conflicts). Settled ${settlementReport.settledCount} predictions.",
+                        action = "Global feed: $globalParsedCount parsed; fixtures upserted this run: $syncedFixtures; Room totals: $roomLiveFixtureCount live-data / $roomTotalFixtureCount overall; enabled competitions: ${if (providerPaused) 0 else enabledCompetitions.size}; finished: $finishedFound; score conflicts: $conflictsDetected; settled: ${settlementReport.settledCount}.",
                         operator = "workmanager_scheduler",
                         status = if (errors.isEmpty()) "Success" else "Warning"
                     )
