@@ -409,7 +409,7 @@ class OmegaFunctionalVerificationTest {
     }
 
     @Test
-    fun adminConsole_displaysAllFiveSportyBetIntegrationStatuses() {
+    fun adminConsole_displaysCentralBackendAccessAndSportyBetStatuses() {
         val app = appContext()
         val store = SecureCredentialStore(app)
         store.saveBackendProxyUrl("")
@@ -427,13 +427,7 @@ class OmegaFunctionalVerificationTest {
             }
         }
 
-        // 1. Not configured
-        vm.refreshSportyBetStatus()
-        awaitCondition { !vm.uiState.value.isCheckingSportybet && vm.uiState.value.sportybetAdminStatus == "Not configured" }
-        composeRule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("admin_sportybet_status_card"))
-        composeRule.onNodeWithText("Not configured").assertIsDisplayed()
-
-        // Configure HTTPS backend for live-like state assertions
+        // The public fixture service URL is built in; protected operations still require authorization.
         store.saveBackendProxyUrl("https://backend.omega.test")
         store.saveBackendAuthToken("omega-test-token")
 
