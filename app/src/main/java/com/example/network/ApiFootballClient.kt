@@ -505,7 +505,7 @@ class ApiFootballClient(
                 list.add(
                     CompetitionEntity(
                         id = "af-$leagueId",
-                        providerName = "API-Football v3",
+                        providerName = item.optString("_source", "API-Football v3"),
                         providerLeagueId = leagueId.toString(),
                         canonicalKey = canonicalize("$countryName|$name"),
                         name = name,
