@@ -46,9 +46,6 @@ fun PredictionCentreScreen(
     // Show every genuine provider fixture; only API-Football records are eligible for
     // the current Champion prediction endpoint.
     val providerFixtures = state.fixtures
-    val championEligibleFixtures = providerFixtures.filter {
-        it.providerSource.contains("API-Football", ignoreCase = true)
-    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
@@ -99,12 +96,7 @@ fun PredictionCentreScreen(
         item {
             Text("Available public fixtures (${providerFixtures.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         }
-        if (providerFixtures.isEmpty()) {
-            item {
-                Text("No API-Football fixtures are loaded. Sync provider fixtures before requesting backend predictions.", color = MaterialTheme.colorScheme.outline)
-            }
-        } else {
-            items(providerFixtures, key = { "backend-${it.id}" }) { fixture ->
+        items(providerFixtures, key = { "public-${it.id}" }) { fixture ->
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                     Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(fixture.competition, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
@@ -124,7 +116,6 @@ fun PredictionCentreScreen(
                         }
                     }
                 }
-            }
         }
         }
         if (providerFixtures.isEmpty()) {
