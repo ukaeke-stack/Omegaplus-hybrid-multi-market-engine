@@ -42,7 +42,11 @@ fun PredictionCentreScreen(
     }
     val selectedKeys = state.selectedPredictionsBasket
         .map { "${it.first.id}::${it.second.marketName}::${it.second.selection}" }.toSet()
-    val providerFixtures = state.fixtures.filter {
+    // The public feed includes SportScore and OpenFootball as well as API-Football.
+    // Show every genuine provider fixture; only API-Football records are eligible for
+    // the current Champion prediction endpoint.
+    val providerFixtures = state.fixtures
+    val championEligibleFixtures = providerFixtures.filter {
         it.providerSource.contains("API-Football", ignoreCase = true)
     }
 
@@ -79,7 +83,7 @@ fun PredictionCentreScreen(
                     }
                     Text(
                         state.backendPredictionStatus.ifBlank {
-                            "Select a provider-sourced API-Football fixture below to request backend predictions."
+                            "Champion generation currently requires an API-Football-sourced fixture. Other public-source fixtures are listed below."
                         },
                         style = MaterialTheme.typography.bodySmall
                     )
@@ -93,7 +97,7 @@ fun PredictionCentreScreen(
             }
         }
         item {
-            Text("Provider fixtures (${providerFixtures.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text("Available public fixtures (${providerFixtures.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         }
         if (providerFixtures.isEmpty()) {
             item {
@@ -107,17 +111,26 @@ fun PredictionCentreScreen(
                         Text("${fixture.homeTeam.name} vs ${fixture.awayTeam.name}", fontWeight = FontWeight.SemiBold)
                         Text("Kick-off: ${fixture.kickoffTime}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = { onGenerateBackendPredictions(fixture) },
-                                enabled = !state.isGeneratingBackendPredictions,
-                                modifier = Modifier.testTag("backend_generate_${fixture.id}")
-                            ) { Text("Generate with Champion") }
+                            if (fixture.providerSource.contains("API-Football", ignoreCase = true)) {
+                                Button(
+                                    onClick = { onGenerateBackendPredictions(fixture) },
+                                    enabled = !state.isGeneratingBackendPredictions,
+                                    modifier = Modifier.testTag("backend_generate_${fixture.id}")
+                                ) { Text("Generate with Champion") }
+                            } else {
+                                Text("Source: ${fixture.providerSource} • Champion endpoint not enabled for this source", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+                            }
                             OutlinedButton(onClick = { onFixtureClick(fixture.id) }) { Text("Details") }
                         }
                     }
                 }
             }
         }
+        }
+        if (providerFixtures.isEmpty()) {
+            item {
+                Text("No public fixtures are loaded. Open Fixture Centre and use Refresh Public Fixtures to retry the central feed.", color = MaterialTheme.colorScheme.outline)
+            }
         }
         item {
             Text("Existing local predictions (${allPredictions.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
