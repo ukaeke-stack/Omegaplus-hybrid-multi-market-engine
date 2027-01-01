@@ -69,7 +69,6 @@ class MainActivity : ComponentActivity() {
                     Screen.CompetitionDiscovery,
                     Screen.HistoricalImport,
                     Screen.Admin,
-                    Screen.ApiFootballConfig,
                     Screen.Settings
                 )
 
@@ -142,15 +141,6 @@ class MainActivity : ComponentActivity() {
                                         NavigationDrawerItem(
                                             icon = { Icon(screen.icon, contentDescription = screen.title) },
                                             label = { Text(screen.title) },
-                                            badge = if (uiState.showApiKeySetupNotification &&
-                                                (screen == Screen.ApiFootballConfig || screen == Screen.Settings)
-                                            ) {
-                                                {
-                                                    Badge(containerColor = MaterialTheme.colorScheme.error) {
-                                                        Text("!", fontSize = 10.sp, color = MaterialTheme.colorScheme.onError)
-                                                    }
-                                                }
-                                            } else null,
                                             selected = currentRoute == screen.route,
                                             onClick = {
                                                 scope.launch { drawerState.close() }
@@ -335,18 +325,6 @@ class MainActivity : ComponentActivity() {
                                     onRefreshBackendOverview = { viewModel.refreshBackendAdminOverview() },
                                     onRunBackendJob = { job -> viewModel.runBackendAdminJob(job) },
                                     onRefreshSportyBetStatus = { viewModel.refreshSportyBetStatus() }
-                                )
-                            }
-                            composable(Screen.ApiFootballConfig.route) {
-                                ApiFootballConfigScreen(
-                                    state = uiState,
-                                    onSaveApiKeyToBackend = { viewModel.saveApiFootballKeyToBackend(it) },
-                                    onRemoveBackendApiKey = { viewModel.removeBackendApiFootballKey() },
-                                    onTestConnection = { viewModel.testApiFootballConnection() },
-                                    onSaveBackendProxy = { url, token -> viewModel.saveBackendProxyConfig(url, token) },
-                                    onTestBackendHealth = { viewModel.testBackendHealth() },
-                                    onMigrateLegacyLocalKey = { viewModel.migrateLegacyLocalKeyToBackend() },
-                                    onRemoveLegacyLocalKey = { viewModel.removeLegacyLocalApiKey() }
                                 )
                             }
                             composable(Screen.Settings.route) {
