@@ -63,7 +63,7 @@ from .truth_engine import (
 from .training_eligibility import canonical_row_is_trainable
 from .prediction_eligibility import validate_pre_match_fixture
 from .model_provenance import build_training_lineage, encode_training_lineage, prediction_provenance
-from .public_fixtures import fetch_public_fixtures
+from .public_fixtures import fetch_public_fixtures, public_competitions
 
 logger = get_logger("omegaplus.api")
 
@@ -494,8 +494,21 @@ async def af_countries():
 
 @app.get("/api/v1/providers/api-football/leagues", dependencies=[Depends(require_https), Depends(require_auth)])
 async def af_leagues(country: Optional[str] = None, season: Optional[int] = None):
-    data, rem, lim = await _fetch_api_football_json("leagues", {"country": country, "season": season})
-    items = data.get("response") or []
+    raw_key = vault.get_decrypted_key()
+    rem = lim = None
+    if raw_key:
+        try:
+            data, rem, lim = await _fetch_api_football_json("leagues", {"country": country, "season": season})
+            items = data.get("response") or []
+        except HTTPException:
+            items = public_competitions(season)
+    else:
+        items = public_competitions(season)
+    if country:
+        items = [
+            item for item in items
+            if country.lower() in ((item.get("country") or {}).get("name") or "").lower()
+        ]
     for item in items:
         lg = item.get("league") or {}
         ct = item.get("country") or {}
@@ -505,9 +518,10 @@ async def af_leagues(country: Optional[str] = None, season: Optional[int] = None
             cname = (ct.get("name") or "International").strip()
             seasons = item.get("seasons") or []
             cur_season = next((str(s["year"]) for s in seasons if s.get("current")), str(seasons[-1]["year"]) if seasons else "")
+            provider = item.get("_source") or "API-Football v3"
             db.upsert_competition(
-                comp_id=f"af-{lid}",
-                provider="API-Football v3",
+                comp_id=f"public-{lid}" if provider == "Public Fixture Sources" else f"af-{lid}",
+                provider=provider,
                 provider_league_id=str(lid),
                 canonical_key=f"{cname.lower()}_{name.lower()}".replace(" ", "_"),
                 name=name,
