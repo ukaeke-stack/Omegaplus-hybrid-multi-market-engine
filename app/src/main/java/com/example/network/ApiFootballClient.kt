@@ -135,7 +135,7 @@ class ApiFootballClient(
         url: String,
         @Suppress("UNUSED_PARAMETER") apiKey: String?,
         proxyBearerToken: String?,
-        maxAttempts: Int = 3
+        maxAttempts: Int = 4
     ): Triple<Int, String?, Pair<Int?, Int?>> {
         if (!url.startsWith("https://", ignoreCase = true) || url.contains("api-sports.io", ignoreCase = true)) {
             throw SecurityException(
@@ -158,7 +158,7 @@ class ApiFootballClient(
                     val body = response.body?.string()
 
                     if ((response.code == 429 || response.code in 500..599) && attempt < maxAttempts) {
-                        delay(500L * (1L shl (attempt - 1)))
+                        delay(2_000L * (1L shl (attempt - 1)).coerceAtMost(4L))
                     } else {
                         return Triple(response.code, body, rlRemaining to rlLimit)
                     }
@@ -194,7 +194,7 @@ class ApiFootballClient(
             // requires an API-Football credential and incorrectly reports a healthy
             // public-source backend as unavailable on no-key deployments.
             val url = buildUrl("/fixtures", mapOf("ingest" to "false"), proxyBaseUrl)
-            val (code, body, _) = executeGetWithRetry(url, apiKey = null, proxyBearerToken = proxyBearerToken, maxAttempts = 2)
+            val (code, body, _) = executeGetWithRetry(url, apiKey = null, proxyBearerToken = proxyBearerToken, maxAttempts = 4)
             val latency = (System.currentTimeMillis() - start).toInt()
             if (code !in 200..299 || body.isNullOrBlank()) {
                 return@withContext ApiFootballStatusResult(
