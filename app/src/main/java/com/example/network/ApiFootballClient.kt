@@ -143,7 +143,13 @@ class ApiFootballClient(
             )
         }
         var attempt = 0
-        var lastError: Exception? = null
+        var lastError: IOException? = null
+        val startedAt = System.currentTimeMillis()
+        // Keep diagnostics to the route only. Never include query parameters, which
+        // may contain identifiers or future credential-bearing values.
+        val safeRoute = runCatching {
+            url.substringAfter("://").substringAfter("/", "").substringBefore("?").let { "/$it" }
+        }.getOrDefault("<unknown-route>")
         while (attempt < maxAttempts) {
             attempt++
             try {
@@ -170,7 +176,13 @@ class ApiFootballClient(
                 }
             }
         }
-        throw lastError ?: IOException("Request failed after $maxAttempts attempts")
+        val elapsedMs = System.currentTimeMillis() - startedAt
+        val cause = lastError
+        throw IOException(
+            "GET $safeRoute failed after $attempt/$maxAttempts attempts in ${elapsedMs}ms; " +
+                "${cause?.javaClass?.simpleName ?: "IOException"}: ${cause?.localizedMessage ?: "no response"}",
+            cause
+        )
     }
 
     suspend fun testStatus(
@@ -682,11 +694,16 @@ class ApiFootballClient(
             } ?: return ApiFootballPagedResult(true, emptyList(), currentPage, totalPages, rlRemaining, rlLimit)
 
             val list = mutableListOf<FixtureEntity>()
+            var invalidRecordCount = 0
             for (i in 0 until array.length()) {
-                val item = array.optJSONObject(i) ?: continue
-                val fixtureObj = item.optJSONObject("fixture") ?: continue
-                val leagueObj = item.optJSONObject("league") ?: continue
-                val teamsObj = item.optJSONObject("teams") ?: continue
+                val item = array.optJSONObject(i)
+                val fixtureObj = item?.optJSONObject("fixture")
+                val leagueObj = item?.optJSONObject("league")
+                val teamsObj = item?.optJSONObject("teams")
+                if (item == null || fixtureObj == null || leagueObj == null || teamsObj == null) {
+                    invalidRecordCount++
+                    continue
+                }
                 val goalsObj = item.optJSONObject("goals")
                 val scoreObj = item.optJSONObject("score")
                 val htObj = scoreObj?.optJSONObject("halftime")
@@ -739,7 +756,19 @@ class ApiFootballClient(
                     )
                 )
             }
-            return ApiFootballPagedResult(true, list, currentPage, totalPages, rlRemaining, rlLimit)
+            val shapeDiagnostic = if (array.length() > 0 && list.isEmpty()) {
+                "Received ${array.length()} records but parsed zero fixtures; ${invalidRecordCount} records lacked the expected nested fixture/league/teams structure."
+            } else null
+            return ApiFootballPagedResult(
+                isSuccess = shapeDiagnostic == null,
+                items = list,
+                currentPage = currentPage,
+                totalPages = totalPages,
+                rateLimitRemaining = rlRemaining,
+                rateLimitLimit = rlLimit,
+                errorStatus = if (shapeDiagnostic != null) ApiConnectionStatus.CONNECTION_ERROR else null,
+                errorMessage = shapeDiagnostic
+            )
         }
 
         fun canonicalize(raw: String): String =
