@@ -70,7 +70,7 @@ def normalize_openfootball_match(m: dict[str,Any], cid: str, name: str, season: 
  home=(m.get("team1") or "").strip(); away=(m.get("team2") or "").strip(); day=(m.get("date") or "").strip()
  if not home or not away or not re.fullmatch(r"\d{4}-\d{2}-\d{2}",day): return None
  ident="|".join((cid,day,home.casefold(),away.casefold()))
- fid=int(hashlib.sha256(ident.encode()).hexdigest()[:8],16)
+ fid=int(hashlib.sha256(ident.encode()).hexdigest()[:7],16) + 1
  ft=((m.get("score") or {}).get("ft") or [])
  hg=ft[0] if len(ft)>1 and isinstance(ft[0],int) else None
  ag=ft[1] if len(ft)>1 and isinstance(ft[1],int) else None
@@ -92,7 +92,9 @@ async def _openliga(client: httpx.AsyncClient, season: int, start: date, end: da
   async def one(shortcut: str):
    try:
     res=await client.get(f"{OPENLIGA}/getmatchdata/{shortcut}/{season}"); res.raise_for_status()
-    return [v for m in (res.json() if isinstance(res.json(),list) else []) if _inside(m.get("matchDateTimeUTC") or m.get("matchDateTime"),start,end) if (v:=normalize_openligadb_match(m))]
+    payload=res.json()
+    if not isinstance(payload,list): return []
+    return [v for m in payload if _inside(m.get("matchDateTimeUTC") or m.get("matchDateTime"),start,end) if (v:=normalize_openligadb_match(m))]
    except (httpx.HTTPError,ValueError): return []
   batches=await asyncio.gather(*(one(shortcut) for shortcut,_ in selected[:12]))
   return [v for batch in batches for v in batch],None
