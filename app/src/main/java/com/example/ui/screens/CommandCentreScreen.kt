@@ -51,57 +51,6 @@ fun CommandCenterScreen(
         }
 
         item {
-            if (state.showCommandCentreConfigPanel) {
-                Card(
-                    modifier = Modifier.fillMaxWidth().testTag("cc_api_football_config_panel"),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
-                ) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Icon(Icons.Default.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                Text("SERVER-SIDE PROVIDER CONFIGURATION", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            }
-                            IconButton(onClick = onDismissConfigPanel, modifier = Modifier.testTag("cc_config_cancel_icon")) {
-                                Icon(Icons.Default.Close, contentDescription = "Close configuration panel")
-                            }
-                        }
-                        Text(API_FOOTBALL_BACKEND_DISCLOSURE, style = MaterialTheme.typography.bodySmall)
-                        Text(
-                            "Backend: ${state.backendStatus}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (state.backendReachable) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
-                        )
-                        Text(
-                            "API-Football provider: ${state.apiFootballStatus}",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                        Text(
-                            "Public fixture fallback sources can operate without an API-Football key. Provider-specific API-Football access requires the Render environment variable.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        if (state.backendConfigPanelMessage.isNotBlank()) {
-                            Text(state.backendConfigPanelMessage, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("cc_config_status_message"))
-                        }
-                        OutlinedButton(
-                            onClick = onTestBackendApiKey,
-                            enabled = !state.isTestingApiFootball,
-                            modifier = Modifier.fillMaxWidth().testTag("cc_config_test_button")
-                        ) {
-                            Icon(Icons.Default.NetworkCheck, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (state.isTestingApiFootball) "Testing..." else "Test Fixture Connection")
-                        }
-                        TextButton(onClick = onDismissConfigPanel, modifier = Modifier.align(Alignment.End).testTag("cc_config_cancel_button")) {
-                            Text("Close")
-                        }
-                    }
-                }
-            }
-        }
-
-        item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
