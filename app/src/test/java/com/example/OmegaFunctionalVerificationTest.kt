@@ -87,7 +87,7 @@ class OmegaFunctionalVerificationTest {
     }
 
     @Test
-    fun commandCentre_executesNlAndOpensIsolatedApiFootballPanel() {
+    fun commandCentre_executesNlWithoutExposingProviderConfiguration() {
         val app = appContext()
         val vm = OmegaViewModel(app)
 
@@ -104,18 +104,12 @@ class OmegaFunctionalVerificationTest {
             }
         }
 
-        // 1. Secret intent opens dedicated panel and must NOT persist to Room command history
-        val initialHistorySize = vm.uiState.value.commandHistory.size
+        // Provider and backend setup are centrally managed and no longer appear in the user app.
         vm.executeNaturalLanguageCommand("Configure API-Football")
-        awaitCondition { vm.uiState.value.showCommandCentreConfigPanel }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("cc_api_football_config_panel").assertIsDisplayed()
-        assertEquals(initialHistorySize, vm.uiState.value.commandHistory.size)
+        awaitCondition { !vm.uiState.value.isCommandExecuting }
+        assertFalse(vm.uiState.value.showCommandCentreConfigPanel)
 
-        vm.dismissCommandCentreConfigPanel()
-        awaitCondition { !vm.uiState.value.showCommandCentreConfigPanel }
-
-        // 2. Standard analysis command persists to Room command history
+        // Standard analysis command persists to Room command history
         vm.executeNaturalLanguageCommand("Analyse Over 2.5 games in Premier League")
         awaitCondition {
             vm.uiState.value.commandHistory.any {
