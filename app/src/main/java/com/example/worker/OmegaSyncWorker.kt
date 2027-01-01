@@ -100,8 +100,7 @@ class OmegaSyncWorker(
                 var latestLimit: Int? = existingState?.rateLimitLimit
                 val errors = mutableListOf<String>()
 
-                {
-                    // Always fetch the global no-key live/recent feed. This is independent
+                // Always fetch the global no-key live/recent feed. This is independent
                     // of the user's competition filters and keeps SportScore live matches visible.
                     val result = client.fetchFixtures(
                         apiKey = null,
@@ -126,7 +125,6 @@ class OmegaSyncWorker(
                         dao.insertFixtures(result.items)
                         syncedFixtures += result.items.size
                     }
-                }
 
                 for (comp in enabledCompetitions) {
                     var currentPage = 1
