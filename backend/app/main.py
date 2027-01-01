@@ -566,7 +566,7 @@ async def af_fixtures(
     from_date: Optional[str] = Query(default=None, alias="from"),
     to_date: Optional[str] = Query(default=None, alias="to"),
     page: int = Query(default=1, ge=1),
-    ingest: bool = True,
+    ingest: bool = False,
 ):
     raw_key = vault.get_decrypted_key()
     public_sources = None
