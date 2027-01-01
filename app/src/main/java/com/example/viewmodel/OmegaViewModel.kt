@@ -822,12 +822,33 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun syncEnabledCompetitions() {
         viewModelScope.launch {
-            _uiState.update { it.copy(isSyncing = true, syncStatusMessage = "Syncing enabled competitions...") }
+            _uiState.update {
+                it.copy(isSyncing = true, syncStatusMessage = "Retrieving public fixtures and verifying local database...")
+            }
             val ok = OmegaSyncWorker.performSynchronization(getApplication())
+            val diagnostics = withContext(Dispatchers.IO) {
+                Triple(
+                    dao.getFixtureCount(),
+                    dao.getLiveFixtureCount(),
+                    dao.getProviderState(OmegaSyncWorker.PROVIDER_API_FOOTBALL)
+                )
+            }
+            val totalCount = diagnostics.first
+            val liveCount = diagnostics.second
+            val provider = diagnostics.third
+            val detail = provider?.lastError?.takeIf { it.isNotBlank() }
+            val message = when {
+                liveCount > 0 && ok ->
+                    "Sync verified: $liveCount public fixtures in local storage ($totalCount total). Provider: ${provider?.status ?: "Unknown"}."
+                liveCount > 0 ->
+                    "Partial sync: $liveCount public fixtures stored ($totalCount total). Provider: ${provider?.status ?: "Unknown"}.${detail?.let { " Error: $it" } ?: ""}"
+                else ->
+                    "No public fixtures are available in the app database. Provider: ${provider?.status ?: "Unknown"}.${detail?.let { " Diagnostic: $it" } ?: " Check the backend response and parser audit log."}"
+            }
             _uiState.update {
                 it.copy(
                     isSyncing = false,
-                    syncStatusMessage = if (ok) "Sync completed. Check Admin Console audit logs for counts." else "Sync encountered errors. Check Admin Console."
+                    syncStatusMessage = message
                 )
             }
         }
