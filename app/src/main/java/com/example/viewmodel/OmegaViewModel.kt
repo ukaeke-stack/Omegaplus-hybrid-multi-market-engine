@@ -802,7 +802,7 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
     // --- Competition Discovery & Sync ---
     fun discoverApiFootballLeagues(country: String) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isSyncing = true, syncStatusMessage = "Fetching competitions from API-Football...") }
+            _uiState.update { it.copy(isSyncing = true, syncStatusMessage = "Discovering available football competitions...") }
             val proxyUrl = credentialStore.getBackendProxyUrl()
             val proxyToken = credentialStore.getBackendAuthToken()
             val res = apiFootballClient.fetchLeagues(null, country.ifBlank { null }, null, proxyUrl, proxyToken)
@@ -813,7 +813,7 @@ class OmegaViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update {
                     it.copy(
                         isSyncing = false,
-                        syncStatusMessage = "Discovered ${res.items.size} competitions across ${res.items.map { c -> c.country }.distinct().size} countries."
+                        syncStatusMessage = "Discovered ${res.items.size} competitions from ${res.items.map { c -> c.country }.distinct().size} countries/sources."
                     )
                 }
             } else {
